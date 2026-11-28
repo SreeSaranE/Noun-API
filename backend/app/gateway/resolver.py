@@ -1,0 +1,208 @@
+import fnmatch
+from dataclasses import dataclass, field
+
+from fastapi import HTTPException, status
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.runtime_settings import get_gateway_runtime_settings
+from app.db.models import Application, Model, Provider, RoutingPolicy
+
+
+@dataclass
+class ResolvedTarget:
+    provider: Provider
+    upstream_model: str
+    model_record: Model | None = None
+
+
+@dataclass
+class ResolvedRoute:
+    provider: Provider
+    fallback_providers: list[Provider]
+    upstream_model: str
+    model_record: Model | None
+    strategy_override: str | None
+    max_retries: int
+    timeout_seconds: float
+    fallback_targets: list[ResolvedTarget] = field(default_factory=list)
+
+
+def _check_app_permissions(
+    app: Application,
+    provider: Provider,
+    model_requested: str,
+    upstream_model: str,
+) -> None:
+    if (
+        app.allowed_providers
+        and provider.id not in app.allowed_providers
+        and provider.slug not in app.allowed_providers
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail={
+                "error": {
+                    "message": f"Application is not allowed to use provider '{provider.slug}'",
+                    "type": "permission_error",
+                }
+            },
+        )
+    if (
+        app.allowed_models
+        and model_requested not in app.allowed_models
+        and upstream_model not in app.allowed_models
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail={
+                "error": {
+                    "message": f"Application is not allowed to use model '{model_requested}'",
+                    "type": "permission_error",
+                }
+            },
+        )
+
+
+async def resolve_route(
+    model_requested: str,
+    app: Application,
+    db: AsyncSession,
+) -> ResolvedRoute:
+    """Resolve requested model/alias into target provider, upstream model, and routing policy."""
+    gw_settings = await get_gateway_runtime_settings(db)
+    model_record: Model | None = None
+    provider: Provider | None = None
+    upstream_model = model_requested
+
+    # 1. Check exact alias match
+    alias_res = await db.execute(select(Model).where(Model.alias == model_requested))
+    model_record = alias_res.scalar_one_or_none()
+    if model_record is not None:
+        if not model_record.is_enabled:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail={"error": {"message": f"Model '{model_requested}' is disabled", "type": "invalid_request_error"}},
+            )
+        provider = await db.get(Provider, model_record.provider_id)
+        upstream_model = model_record.upstream_name
+
+    # 2. Check provider_slug/model_name format
+    if provider is None and "/" in model_requested:
+        slug, candidate_model = model_requested.split("/", 1)
+        p_res = await db.execute(select(Provider).where(Provider.slug == slug))
+        matched_provider = p_res.scalar_one_or_none()
+        if matched_provider is not None:
+            provider = matched_provider
+            upstream_model = candidate_model
+            m_res = await db.execute(
+                select(Model)
+                .where(
+                    Model.provider_id == provider.id,
+                    Model.upstream_name == upstream_model,
+                )
+                .order_by(Model.created_at.asc())
+                .limit(1)
+            )
+            model_record = m_res.scalars().first()
+            if model_record is not None and not model_record.is_enabled:
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail={"error": {"message": f"Model '{model_requested}' is disabled", "type": "invalid_request_error"}},
+                )
+
+    # 3. Check exact upstream_name match in model registry
+    if provider is None:
+        m_res = await db.execute(
+            select(Model)
+            .where(Model.upstream_name == model_requested)
+            .order_by(Model.is_enabled.desc(), Model.created_at.asc())
+            .limit(1)
+        )
+        model_record = m_res.scalars().first()
+        if model_record is not None:
+            if not model_record.is_enabled:
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail={"error": {"message": f"Model '{model_requested}' is disabled", "type": "invalid_request_error"}},
+                )
+            provider = await db.get(Provider, model_record.provider_id)
+            upstream_model = model_record.upstream_name
+
+    # 4. Check routing policies
+    policy: RoutingPolicy | None = None
+    policies_res = await db.execute(
+        select(RoutingPolicy).where(RoutingPolicy.is_enabled.is_(True))
+    )
+    for candidate in policies_res.scalars().all():
+        if fnmatch.fnmatch(model_requested, candidate.model_pattern):
+            policy = candidate
+            break
+
+    if provider is None and policy is not None:
+        provider = await db.get(Provider, policy.primary_provider_id)
+
+    if provider is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail={
+                "error": {
+                    "message": f"Model or provider for '{model_requested}' not found",
+                    "type": "invalid_request_error",
+                }
+            },
+        )
+
+    if not provider.is_enabled:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail={
+                "error": {
+                    "message": f"Provider '{provider.slug}' is disabled",
+                    "type": "service_unavailable",
+                }
+            },
+        )
+
+    _check_app_permissions(app, provider, model_requested, upstream_model)
+
+    fallback_providers: list[Provider] = []
+    fallback_targets: list[ResolvedTarget] = []
+    if policy and policy.fallback_provider_ids:
+        for fb_id in policy.fallback_provider_ids:
+            fb = await db.get(Provider, fb_id)
+            if fb is not None and fb.is_enabled and fb.id != provider.id:
+                fallback_providers.append(fb)
+                fb_model_res = await db.execute(
+                    select(Model)
+                    .where(Model.provider_id == fb.id, Model.is_enabled.is_(True))
+                    .order_by(Model.created_at.asc())
+                )
+                fb_models = list(fb_model_res.scalars().all())
+                matched_fb_model = next(
+                    (
+                        m
+                        for m in fb_models
+                        if m.alias == model_requested or m.upstream_name == upstream_model
+                    ),
+                    fb_models[0] if (fb.adapter_type != provider.adapter_type and fb_models) else None,
+                )
+                fb_upstream = matched_fb_model.upstream_name if matched_fb_model else upstream_model
+                fallback_targets.append(
+                    ResolvedTarget(
+                        provider=fb,
+                        upstream_model=fb_upstream,
+                        model_record=matched_fb_model,
+                    )
+                )
+
+    return ResolvedRoute(
+        provider=provider,
+        fallback_providers=fallback_providers,
+        upstream_model=upstream_model,
+        model_record=model_record,
+        strategy_override=policy.strategy_override if policy else None,
+        max_retries=policy.max_retries if policy else gw_settings.max_retries,
+        timeout_seconds=policy.timeout_seconds if policy else gw_settings.timeout_seconds,
+        fallback_targets=fallback_targets,
+    )

@@ -1,0 +1,275 @@
+from datetime import datetime
+
+from fastapi import APIRouter, Depends, HTTPException, status
+from pydantic import BaseModel, Field
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.crypto import generate_client_api_key, hash_client_api_key
+from app.core.security import get_current_admin
+from app.db.base import utc_now
+from app.db.models import Application, ApplicationKey, RequestLog, User
+from app.db.session import get_db
+
+router = APIRouter(prefix="/api/admin/applications", tags=["admin-applications"])
+
+
+class ApplicationCreateRequest(BaseModel):
+    name: str = Field(min_length=1, max_length=120)
+    description: str | None = None
+    allowed_providers: list[str] | None = None
+    allowed_models: list[str] | None = None
+    rpm_limit: int | None = Field(default=None, ge=1)
+    rpd_limit: int | None = Field(default=None, ge=1)
+    tpd_limit: int | None = Field(default=None, ge=1)
+    max_concurrent: int | None = Field(default=None, ge=1)
+    initial_key_label: str = Field(default="Default Key", min_length=1, max_length=120)
+
+
+class ApplicationUpdateRequest(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=120)
+    description: str | None = None
+    is_active: bool | None = None
+    allowed_providers: list[str] | None = None
+    allowed_models: list[str] | None = None
+    rpm_limit: int | None = Field(default=None, ge=0)
+    rpd_limit: int | None = Field(default=None, ge=0)
+    tpd_limit: int | None = Field(default=None, ge=0)
+    max_concurrent: int | None = Field(default=None, ge=0)
+
+
+class ApplicationKeyInfo(BaseModel):
+    id: str
+    label: str
+    key_prefix: str
+    is_active: bool
+    last_used_at: datetime | None
+    revoked_at: datetime | None
+    created_at: datetime
+
+
+class ApplicationResponse(BaseModel):
+    id: str
+    name: str
+    description: str | None
+    is_active: bool
+    allowed_providers: list[str] | None
+    allowed_models: list[str] | None
+    rpm_limit: int | None
+    rpd_limit: int | None
+    tpd_limit: int | None
+    max_concurrent: int | None
+    last_request_at: datetime | None
+    created_at: datetime
+    total_requests: int = 0
+    total_tokens: int = 0
+    keys: list[ApplicationKeyInfo] = []
+
+
+class ApplicationCreateResponse(ApplicationResponse):
+    generated_api_key: str
+
+
+class CreateAppKeyRequest(BaseModel):
+    label: str = Field(default="API Key", min_length=1, max_length=120)
+
+
+class GeneratedAppKeyResponse(BaseModel):
+    key: ApplicationKeyInfo
+    generated_api_key: str
+
+
+def _key_info(k: ApplicationKey) -> ApplicationKeyInfo:
+    return ApplicationKeyInfo(
+        id=k.id,
+        label=k.label,
+        key_prefix=k.key_prefix,
+        is_active=k.is_active,
+        last_used_at=k.last_used_at,
+        revoked_at=k.revoked_at,
+        created_at=k.created_at,
+    )
+
+
+async def _build_app_response(app: Application, db: AsyncSession) -> ApplicationResponse:
+    keys_res = await db.execute(
+        select(ApplicationKey)
+        .where(ApplicationKey.application_id == app.id)
+        .order_by(ApplicationKey.created_at.desc())
+    )
+    keys = [_key_info(k) for k in keys_res.scalars().all()]
+
+    stats_row = (
+        await db.execute(
+            select(
+                func.count(RequestLog.id),
+                func.coalesce(func.sum(RequestLog.total_tokens), 0),
+            ).where(RequestLog.application_id == app.id)
+        )
+    ).one()
+
+    return ApplicationResponse(
+        id=app.id,
+        name=app.name,
+        description=app.description,
+        is_active=app.is_active,
+        allowed_providers=app.allowed_providers,
+        allowed_models=app.allowed_models,
+        rpm_limit=app.rpm_limit,
+        rpd_limit=app.rpd_limit,
+        tpd_limit=app.tpd_limit,
+        max_concurrent=app.max_concurrent,
+        last_request_at=app.last_request_at,
+        created_at=app.created_at,
+        total_requests=int(stats_row[0] or 0),
+        total_tokens=int(stats_row[1] or 0),
+        keys=keys,
+    )
+
+
+@router.get("", response_model=list[ApplicationResponse])
+async def list_applications(
+    _: User = Depends(get_current_admin),
+    db: AsyncSession = Depends(get_db),
+) -> list[ApplicationResponse]:
+    res = await db.execute(select(Application).order_by(Application.created_at.desc()))
+    apps = res.scalars().all()
+    return [await _build_app_response(a, db) for a in apps]
+
+
+@router.post("", response_model=ApplicationCreateResponse, status_code=status.HTTP_201_CREATED)
+async def create_application(
+    body: ApplicationCreateRequest,
+    _: User = Depends(get_current_admin),
+    db: AsyncSession = Depends(get_db),
+) -> ApplicationCreateResponse:
+    existing = await db.execute(select(Application).where(Application.name == body.name))
+    if existing.scalar_one_or_none() is not None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"Application '{body.name}' already exists",
+        )
+
+    app = Application(
+        name=body.name,
+        description=body.description,
+        is_active=True,
+        allowed_providers=body.allowed_providers,
+        allowed_models=body.allowed_models,
+        rpm_limit=body.rpm_limit,
+        rpd_limit=body.rpd_limit,
+        tpd_limit=body.tpd_limit,
+        max_concurrent=body.max_concurrent,
+    )
+    db.add(app)
+    await db.flush()
+
+    raw_key, prefix = generate_client_api_key()
+    app_key = ApplicationKey(
+        application_id=app.id,
+        label=body.initial_key_label,
+        key_prefix=prefix,
+        key_hash=hash_client_api_key(raw_key),
+        is_active=True,
+    )
+    db.add(app_key)
+    await db.commit()
+    await db.refresh(app)
+
+    base = await _build_app_response(app, db)
+    return ApplicationCreateResponse(**base.model_dump(), generated_api_key=raw_key)
+
+
+@router.patch("/{application_id}", response_model=ApplicationResponse)
+async def update_application(
+    application_id: str,
+    body: ApplicationUpdateRequest,
+    _: User = Depends(get_current_admin),
+    db: AsyncSession = Depends(get_db),
+) -> ApplicationResponse:
+    app = await db.get(Application, application_id)
+    if app is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Application not found")
+
+    if body.name is not None:
+        app.name = body.name
+    if "description" in body.model_fields_set:
+        app.description = body.description
+    if body.is_active is not None:
+        app.is_active = body.is_active
+    if "allowed_providers" in body.model_fields_set:
+        app.allowed_providers = body.allowed_providers or None
+    if "allowed_models" in body.model_fields_set:
+        app.allowed_models = body.allowed_models or None
+    if "rpm_limit" in body.model_fields_set:
+        app.rpm_limit = body.rpm_limit or None
+    if "rpd_limit" in body.model_fields_set:
+        app.rpd_limit = body.rpd_limit or None
+    if "tpd_limit" in body.model_fields_set:
+        app.tpd_limit = body.tpd_limit or None
+    if "max_concurrent" in body.model_fields_set:
+        app.max_concurrent = body.max_concurrent or None
+
+    await db.commit()
+    await db.refresh(app)
+    return await _build_app_response(app, db)
+
+
+@router.delete("/{application_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_application(
+    application_id: str,
+    _: User = Depends(get_current_admin),
+    db: AsyncSession = Depends(get_db),
+) -> None:
+    app = await db.get(Application, application_id)
+    if app is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Application not found")
+    await db.delete(app)
+    await db.commit()
+
+
+@router.post(
+    "/{application_id}/keys",
+    response_model=GeneratedAppKeyResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+async def create_application_key(
+    application_id: str,
+    body: CreateAppKeyRequest,
+    _: User = Depends(get_current_admin),
+    db: AsyncSession = Depends(get_db),
+) -> GeneratedAppKeyResponse:
+    app = await db.get(Application, application_id)
+    if app is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Application not found")
+
+    raw_key, prefix = generate_client_api_key()
+    app_key = ApplicationKey(
+        application_id=app.id,
+        label=body.label,
+        key_prefix=prefix,
+        key_hash=hash_client_api_key(raw_key),
+        is_active=True,
+    )
+    db.add(app_key)
+    await db.commit()
+    await db.refresh(app_key)
+    return GeneratedAppKeyResponse(key=_key_info(app_key), generated_api_key=raw_key)
+
+
+@router.post("/{application_id}/keys/{key_id}/revoke", response_model=ApplicationKeyInfo)
+async def revoke_application_key(
+    application_id: str,
+    key_id: str,
+    _: User = Depends(get_current_admin),
+    db: AsyncSession = Depends(get_db),
+) -> ApplicationKeyInfo:
+    app_key = await db.get(ApplicationKey, key_id)
+    if app_key is None or app_key.application_id != application_id:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Application key not found")
+
+    app_key.is_active = False
+    app_key.revoked_at = utc_now()
+    await db.commit()
+    await db.refresh(app_key)
+    return _key_info(app_key)

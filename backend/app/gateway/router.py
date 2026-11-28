@@ -1,0 +1,149 @@
+from typing import Any
+
+from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi.responses import StreamingResponse
+from pydantic import BaseModel, ConfigDict, Field
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.db.base import utc_now
+from app.db.models import Application, Model, Provider, RequestLog
+from app.db.session import get_db
+from app.gateway.auth import authenticate_application
+from app.gateway.executor import execute_chat_completion, prepare_stream_and_execute
+from app.gateway.rate_limit import enforce_daily_quotas, rate_limiter
+from app.gateway.resolver import resolve_route
+
+router = APIRouter(prefix="/v1", tags=["gateway"])
+
+
+class ChatCompletionRequest(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    model: str = Field(min_length=1, max_length=160)
+    messages: list[dict[str, Any]] = Field(min_length=1)
+    stream: bool = False
+
+
+@router.get("/models")
+async def list_available_models(
+    app: Application = Depends(authenticate_application),
+    db: AsyncSession = Depends(get_db),
+) -> dict[str, Any]:
+    """OpenAI-compatible model listing scoped to the authenticated application."""
+    stmt = (
+        select(Model, Provider)
+        .join(Provider, Model.provider_id == Provider.id)
+        .where(Model.is_enabled.is_(True), Provider.is_enabled.is_(True))
+    )
+    rows = (await db.execute(stmt)).all()
+    data = []
+    for model, provider in rows:
+        if app.allowed_providers and (
+            provider.id not in app.allowed_providers and provider.slug not in app.allowed_providers
+        ):
+            continue
+        model_id = model.alias or f"{provider.slug}/{model.upstream_name}"
+        if app.allowed_models and (
+            model_id not in app.allowed_models and model.upstream_name not in app.allowed_models
+        ):
+            continue
+        data.append(
+            {
+                "id": model_id,
+                "object": "model",
+                "owned_by": provider.slug,
+                "context_limit": model.context_limit,
+                "supports_streaming": model.supports_streaming,
+                "supports_multimodal": model.supports_multimodal,
+            }
+        )
+    return {"object": "list", "data": data}
+
+
+async def _log_gateway_rejection(
+    db: AsyncSession,
+    app_id: str,
+    model_requested: str,
+    exc: HTTPException,
+    is_streaming: bool,
+) -> None:
+    detail = exc.detail if isinstance(exc.detail, dict) else {}
+    err_obj = detail.get("error") if isinstance(detail.get("error"), dict) else {}
+    err_type = str(err_obj.get("type") or "gateway_rejected")
+    err_msg = str(err_obj.get("message") or exc.detail)
+    db.add(
+        RequestLog(
+            application_id=app_id,
+            model_requested=model_requested,
+            status="rate_limited" if exc.status_code == 429 else "error",
+            http_status=exc.status_code,
+            error_type=err_type,
+            error_message=err_msg[:500],
+            latency_ms=0,
+            is_streaming=is_streaming,
+            completed_at=utc_now(),
+        )
+    )
+    await db.commit()
+
+
+@router.post("/chat/completions")
+async def chat_completions(
+    body: ChatCompletionRequest,
+    app: Application = Depends(authenticate_application),
+    db: AsyncSession = Depends(get_db),
+):
+    """OpenAI-compatible chat completions gateway with key rotation and failover."""
+    try:
+        rate_limiter.check_rpm(app.id, app.rpm_limit)
+        await enforce_daily_quotas(app, db)
+        route = await resolve_route(body.model, app, db)
+    except HTTPException as exc:
+        await _log_gateway_rejection(db, app.id, body.model, exc, body.stream)
+        raise
+
+    payload = body.model_dump(exclude_none=True)
+
+    if body.stream:
+        if route.model_record and not route.model_record.supports_streaming:
+            exc = HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail={
+                    "error": {
+                        "message": f"Model '{body.model}' does not support streaming",
+                        "type": "invalid_request_error",
+                    }
+                },
+            )
+            await _log_gateway_rejection(db, app.id, body.model, exc, True)
+            raise exc
+        try:
+            rate_limiter.acquire_concurrency_slot(app.id, app.max_concurrent)
+        except HTTPException as exc:
+            await _log_gateway_rejection(db, app.id, body.model, exc, True)
+            raise
+        try:
+            sse_gen = await prepare_stream_and_execute(route, app, body.model, payload, db)
+        except BaseException:
+            rate_limiter.release_concurrency_slot(app.id)
+            raise
+
+        async def _guarded_stream():
+            try:
+                async for chunk in sse_gen:
+                    yield chunk
+            finally:
+                rate_limiter.release_concurrency_slot(app.id)
+
+        return StreamingResponse(
+            _guarded_stream(),
+            media_type="text/event-stream",
+            headers={
+                "Cache-Control": "no-cache",
+                "X-Accel-Buffering": "no",
+            },
+        )
+
+    async with rate_limiter.concurrency_slot(app.id, app.max_concurrent):
+        return await execute_chat_completion(route, app, body.model, payload, db)
