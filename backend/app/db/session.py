@@ -2,6 +2,7 @@ import ssl
 from collections.abc import AsyncGenerator
 from typing import Any
 
+import certifi
 from sqlalchemy.ext.asyncio import (
     AsyncEngine,
     AsyncSession,
@@ -10,6 +11,22 @@ from sqlalchemy.ext.asyncio import (
 )
 
 from app.core.config import get_settings
+
+
+def _build_ssl_context(ca_cert: str | None = None) -> ssl.SSLContext:
+    """Create a strict TLS context using certifi CAs and an optional provider root CA."""
+    ssl_ctx = ssl.create_default_context(cafile=certifi.where())
+    ssl_ctx.check_hostname = True
+    ssl_ctx.verify_mode = ssl.CERT_REQUIRED
+
+    if ca_cert:
+        normalized = ca_cert.strip().replace("\\n", "\n")
+        if "BEGIN CERTIFICATE" in normalized:
+            ssl_ctx.load_verify_locations(cadata=normalized)
+        else:
+            ssl_ctx.load_verify_locations(cafile=normalized)
+
+    return ssl_ctx
 
 
 def build_engine(database_url: str | None = None) -> AsyncEngine:
@@ -24,8 +41,7 @@ def build_engine(database_url: str | None = None) -> AsyncEngine:
         engine_kwargs.pop("pool_pre_ping", None)
     else:
         if settings.database_ssl or "supabase" in url:
-            ssl_ctx = ssl.create_default_context()
-            connect_args["ssl"] = ssl_ctx
+            connect_args["ssl"] = _build_ssl_context(settings.database_ssl_ca_cert)
         if settings.database_pooler:
             # Required for Supabase Supavisor transaction pooling
             connect_args["statement_cache_size"] = 0

@@ -22,6 +22,7 @@ class Settings(BaseSettings):
     # Database (PostgreSQL / Supabase)
     database_url: str = "postgresql+asyncpg://postgres:postgres@localhost:5432/api_manager"
     database_ssl: bool = False
+    database_ssl_ca_cert: str | None = None
     database_pooler: bool = False
     database_pool_size: int = 5
     database_max_overflow: int = 10

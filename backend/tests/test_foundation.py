@@ -11,6 +11,16 @@ from app.core.crypto import (
 from app.core.logging import redact_secrets
 
 
+def test_ssl_context_builder():
+    import ssl
+
+    from app.db.session import _build_ssl_context
+
+    ctx = _build_ssl_context()
+    assert ctx.verify_mode == ssl.CERT_REQUIRED
+    assert ctx.check_hostname is True
+
+
 def test_production_rejects_default_secrets():
     import pytest
 
