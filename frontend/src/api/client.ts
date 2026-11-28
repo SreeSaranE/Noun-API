@@ -60,6 +60,11 @@ export async function apiRequest<T>(
     const detail =
       data?.detail?.error?.message ||
       (typeof data?.detail === "string" ? data.detail : null) ||
+      (Array.isArray(data?.detail)
+        ? data.detail
+            .map((e: any) => `${e.loc?.slice(-1)[0] || "field"}: ${e.msg}`)
+            .join("; ")
+        : null) ||
       `Request failed (${res.status})`;
     throw new ApiError(res.status, detail);
   }

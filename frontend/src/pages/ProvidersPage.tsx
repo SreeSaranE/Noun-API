@@ -147,9 +147,11 @@ export function ProvidersPage() {
         />
         <input
           required
+          pattern="[a-z0-9-]+"
+          title="Lowercase letters, numbers, and hyphens only (e.g. google-ai)"
           placeholder="Slug (e.g. google)"
           value={pSlug}
-          onChange={(e) => setPSlug(e.target.value)}
+          onChange={(e) => setPSlug(e.target.value.toLowerCase().replace(/\s+/g, "-"))}
           className="rounded-lg border border-slate-300 bg-transparent px-3 py-2 text-sm dark:border-slate-700"
         />
         <select
