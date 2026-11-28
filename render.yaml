@@ -13,6 +13,8 @@ services:
         sync: false
       - key: DATABASE_SSL
         value: "true"
+      - key: DATABASE_SSL_CA_CERT
+        value: "/app/certs/prod-ca-2021.crt"
       - key: DATABASE_POOLER
         value: "true"
       - key: MASTER_ENCRYPTION_KEY

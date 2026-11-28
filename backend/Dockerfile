@@ -15,6 +15,7 @@ RUN pip install --upgrade pip && pip install .
 
 COPY alembic.ini ./
 COPY alembic ./alembic
+COPY certs ./certs
 COPY app ./app
 
 EXPOSE 8000
