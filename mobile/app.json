@@ -1,0 +1,23 @@
+{
+  "expo": {
+    "name": "Noun API",
+    "slug": "noun-api-mobile",
+    "version": "0.1.0",
+    "orientation": "portrait",
+    "scheme": "nounapi",
+    "userInterfaceStyle": "automatic",
+    "ios": {
+      "supportsTablet": true
+    },
+    "android": {
+      "package": "com.nounapi.mobile",
+      "predictiveBackGestureEnabled": false
+    },
+    "plugins": [
+      "expo-font",
+      "expo-secure-store",
+      "expo-status-bar",
+      "expo-router"
+    ]
+  }
+}
