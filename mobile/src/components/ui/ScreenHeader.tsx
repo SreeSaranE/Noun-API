@@ -8,10 +8,11 @@ interface ScreenHeaderProps {
   title: string;
   subtitle?: string;
   onBack?: () => void;
+  left?: React.ReactNode;
   right?: React.ReactNode;
 }
 
-export function ScreenHeader({ title, subtitle, onBack, right }: ScreenHeaderProps) {
+export function ScreenHeader({ title, subtitle, onBack, left, right }: ScreenHeaderProps) {
   const { colors } = useTheme();
 
   return (
@@ -25,6 +26,8 @@ export function ScreenHeader({ title, subtitle, onBack, right }: ScreenHeaderPro
         >
           <Ionicons name="chevron-back" size={24} color={colors.text} />
         </Pressable>
+      ) : left ? (
+        <View style={styles.left}>{left}</View>
       ) : null}
       <View style={styles.textCol}>
         <Text style={[type.headline, { color: colors.text }]} numberOfLines={1}>
@@ -60,6 +63,10 @@ const styles = StyleSheet.create({
   },
   textCol: {
     flex: 1,
+  },
+  left: {
+    alignItems: "center",
+    justifyContent: "center",
   },
   right: {
     flexDirection: "row",

@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from "react";
 import {
+  Image,
   KeyboardAvoidingView,
   Platform,
   Pressable,
@@ -105,8 +106,14 @@ export default function LoginScreen() {
           </View>
 
           <View style={styles.header}>
-            <Text style={[type.title, { color: colors.text }]}>Noun API</Text>
-            <Text style={[type.body, { color: colors.textSecondary, marginTop: 4 }]}>
+            <View style={styles.brandRow}>
+              <Image
+                source={require("../../../assets/icon.png")}
+                style={styles.logo}
+              />
+              <Text style={[type.title, { color: colors.text }]}>Noun API</Text>
+            </View>
+            <Text style={[type.body, { color: colors.textSecondary, marginTop: 6 }]}>
               {setupRequired
                 ? "Create the initial administrator account."
                 : "Sign in to manage providers, keys, and applications."}
@@ -187,6 +194,16 @@ const styles = StyleSheet.create({
   },
   header: {
     marginBottom: spacing.lg,
+  },
+  brandRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: spacing.sm + 4,
+  },
+  logo: {
+    width: 40,
+    height: 40,
+    borderRadius: 10,
   },
   card: {
     padding: spacing.lg,

@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from "react";
 import {
   ActivityIndicator,
+  Image,
   Pressable,
   RefreshControl,
   ScrollView,
@@ -110,6 +111,12 @@ export default function OverviewScreen() {
       <ScreenHeader
         title="Overview"
         subtitle="Usage, tokens, and rate limits"
+        left={
+          <Image
+            source={require("../../../../assets/icon.png")}
+            style={styles.headerLogo}
+          />
+        }
         right={
           <Pressable
             onPress={() => router.push("/settings")}
@@ -413,6 +420,7 @@ export default function OverviewScreen() {
 
 const styles = StyleSheet.create({
   safe: { flex: 1 },
+  headerLogo: { width: 28, height: 28, borderRadius: 7 },
   center: { flex: 1, alignItems: "center", justifyContent: "center" },
   gearBtn: { width: 36, height: 36, alignItems: "center", justifyContent: "center" },
   scroll: { padding: spacing.md, paddingBottom: spacing.xl * 2 },
