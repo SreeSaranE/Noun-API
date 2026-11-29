@@ -44,6 +44,7 @@ settings_cache: TTLCache[Any] = TTLCache(default_ttl=30.0)
 route_cache: TTLCache[Any] = TTLCache(default_ttl=30.0)
 provider_keys_cache: TTLCache[list[Any]] = TTLCache(default_ttl=15.0)
 daily_quota_cache: TTLCache[tuple[int, int]] = TTLCache(default_ttl=60.0)
+app_touch_cache: TTLCache[bool] = TTLCache(default_ttl=60.0)
 
 
 def clear_all_gateway_caches() -> None:
@@ -53,3 +54,4 @@ def clear_all_gateway_caches() -> None:
     route_cache.clear()
     provider_keys_cache.clear()
     daily_quota_cache.clear()
+    app_touch_cache.clear()
