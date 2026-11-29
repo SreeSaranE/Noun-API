@@ -10,7 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.db.base import utc_now
 from app.db.models import Application, Model, Provider, RequestLog
 from app.db.session import get_db
-from app.gateway.auth import authenticate_application
+from app.gateway.auth import authenticate_application, touch_app_and_key_if_due
 from app.gateway.executor import execute_chat_completion, prepare_stream_and_execute
 from app.gateway.rate_limit import enforce_daily_quotas, rate_limiter
 from app.gateway.resolver import resolve_route
@@ -88,7 +88,7 @@ async def list_available_models(
 
 async def _log_gateway_rejection(
     db: AsyncSession,
-    app_id: str,
+    app: Application,
     model_requested: str,
     exc: HTTPException,
     is_streaming: bool,
@@ -99,7 +99,7 @@ async def _log_gateway_rejection(
     err_msg = str(err_obj.get("message") or exc.detail)
     db.add(
         RequestLog(
-            application_id=app_id,
+            application_id=app.id,
             model_requested=model_requested,
             status="rate_limited" if exc.status_code == 429 else "error",
             http_status=exc.status_code,
@@ -110,6 +110,7 @@ async def _log_gateway_rejection(
             completed_at=utc_now(),
         )
     )
+    await touch_app_and_key_if_due(db, app.id, getattr(app, "_authenticated_key_id", None))
     await db.commit()
 
 
@@ -125,7 +126,7 @@ async def chat_completions(
         await enforce_daily_quotas(app, db)
         route = await resolve_route(body.model, app, db)
     except HTTPException as exc:
-        await _log_gateway_rejection(db, app.id, body.model, exc, body.stream)
+        await _log_gateway_rejection(db, app, body.model, exc, body.stream)
         raise
 
     payload = body.model_dump(exclude_none=True)
@@ -141,12 +142,12 @@ async def chat_completions(
                     }
                 },
             )
-            await _log_gateway_rejection(db, app.id, body.model, exc, True)
+            await _log_gateway_rejection(db, app, body.model, exc, True)
             raise exc
         try:
             rate_limiter.acquire_concurrency_slot(app.id, app.max_concurrent)
         except HTTPException as exc:
-            await _log_gateway_rejection(db, app.id, body.model, exc, True)
+            await _log_gateway_rejection(db, app, body.model, exc, True)
             raise
         try:
             sse_gen = await prepare_stream_and_execute(route, app, body.model, payload, db)
