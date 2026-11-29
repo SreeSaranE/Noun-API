@@ -130,7 +130,7 @@ class Model(Base):
     provider_id: Mapped[str] = mapped_column(
         String(36), ForeignKey("providers.id", ondelete="CASCADE"), nullable=False, index=True
     )
-    upstream_name: Mapped[str] = mapped_column(String(160), nullable=False)
+    upstream_name: Mapped[str] = mapped_column(String(160), index=True, nullable=False)
     alias: Mapped[str | None] = mapped_column(String(160), unique=True, index=True, nullable=True)
     display_name: Mapped[str] = mapped_column(String(160), nullable=False)
     is_enabled: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)

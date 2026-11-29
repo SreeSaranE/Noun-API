@@ -4,6 +4,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import load_only
 
 from app.core.security import get_current_admin
 from app.db.models import (
@@ -70,6 +71,15 @@ class RequestLogDetailResponse(RequestLogItem):
     attempts: list[AttemptItem]
 
 
+async def _load_label_maps(
+    db: AsyncSession,
+) -> tuple[dict[str, str], dict[str, str], dict[str, str]]:
+    apps = dict((await db.execute(select(Application.id, Application.name))).all())
+    provs = dict((await db.execute(select(Provider.id, Provider.name))).all())
+    keys = dict((await db.execute(select(ProviderKey.id, ProviderKey.label))).all())
+    return apps, provs, keys
+
+
 @router.get("", response_model=RequestLogPageResponse)
 async def list_request_logs(
     limit: int = Query(default=50, ge=1, le=200),
@@ -82,7 +92,30 @@ async def list_request_logs(
     _: User = Depends(get_current_admin),
     db: AsyncSession = Depends(get_db),
 ) -> RequestLogPageResponse:
-    base_stmt = select(RequestLog)
+    base_stmt = select(RequestLog).options(
+        load_only(
+            RequestLog.id,
+            RequestLog.application_id,
+            RequestLog.provider_id,
+            RequestLog.provider_key_id,
+            RequestLog.model_requested,
+            RequestLog.model_resolved,
+            RequestLog.status,
+            RequestLog.http_status,
+            RequestLog.error_type,
+            RequestLog.error_message,
+            RequestLog.latency_ms,
+            RequestLog.input_tokens,
+            RequestLog.output_tokens,
+            RequestLog.total_tokens,
+            RequestLog.estimated_cost,
+            RequestLog.retry_count,
+            RequestLog.failover_occurred,
+            RequestLog.is_streaming,
+            RequestLog.created_at,
+            RequestLog.completed_at,
+        )
+    )
     count_stmt = select(func.count(RequestLog.id))
 
     filters = []
@@ -115,9 +148,7 @@ async def list_request_logs(
         )
     ).scalars().all()
 
-    apps = {a.id: a.name for a in (await db.execute(select(Application))).scalars().all()}
-    provs = {p.id: p.name for p in (await db.execute(select(Provider))).scalars().all()}
-    keys = {k.id: k.label for k in (await db.execute(select(ProviderKey))).scalars().all()}
+    apps, provs, keys = await _load_label_maps(db)
 
     items = [
         RequestLogItem(
@@ -160,9 +191,7 @@ async def get_request_log_detail(
     if row is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Request log not found")
 
-    apps = {a.id: a.name for a in (await db.execute(select(Application))).scalars().all()}
-    provs = {p.id: p.name for p in (await db.execute(select(Provider))).scalars().all()}
-    keys = {k.id: k.label for k in (await db.execute(select(ProviderKey))).scalars().all()}
+    apps, provs, keys = await _load_label_maps(db)
 
     att_rows = (
         await db.execute(
