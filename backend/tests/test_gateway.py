@@ -334,3 +334,51 @@ async def test_gateway_duplicate_upstream_model_name_resolves_without_500(
             },
         )
     assert res.status_code == 200
+
+
+async def test_chat_completion_strips_extra_fields_and_rejects_oversized_messages(
+    client: AsyncClient, db_session: AsyncSession
+):
+    import json
+
+    raw_key, _, _, _ = await _seed_gateway_data(db_session)
+
+    # Extra unknown fields must be stripped before forwarding upstream
+    with respx.mock(assert_all_called=True) as mock:
+        route = mock.post("https://integrate.api.nvidia.com/v1/chat/completions").mock(
+            return_value=httpx.Response(
+                200,
+                json={
+                    "id": "c-strip",
+                    "object": "chat.completion",
+                    "choices": [{"index": 0, "message": {"role": "assistant", "content": "ok"}}],
+                    "usage": {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2},
+                },
+            )
+        )
+        res = await client.post(
+            "/v1/chat/completions",
+            headers={"Authorization": f"Bearer {raw_key}"},
+            json={
+                "model": "fast-llama",
+                "messages": [{"role": "user", "content": "hi"}],
+                "temperature": 0.5,
+                "injected_arbitrary_param": "evil",
+            },
+        )
+        assert res.status_code == 200
+        forwarded = json.loads(route.calls[0].request.content)
+        assert forwarded["temperature"] == 0.5
+        assert "injected_arbitrary_param" not in forwarded
+
+    # Oversized messages (> 512 KB) must be rejected with 422
+    huge_text = "a" * (600 * 1024)
+    huge_res = await client.post(
+        "/v1/chat/completions",
+        headers={"Authorization": f"Bearer {raw_key}"},
+        json={
+            "model": "fast-llama",
+            "messages": [{"role": "user", "content": huge_text}],
+        },
+    )
+    assert huge_res.status_code == 422

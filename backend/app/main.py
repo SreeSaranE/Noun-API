@@ -14,6 +14,7 @@ from app.gateway.http_client import close_shared_http_client
 from app.gateway.router import router as gateway_router
 from app.management.analytics import router as analytics_router
 from app.management.applications import router as applications_router
+from app.management.auth import auth_rate_limiter
 from app.management.auth import router as auth_router
 from app.management.logs import router as logs_router
 from app.management.models import router as models_router
@@ -38,6 +39,7 @@ async def lifespan(_: FastAPI):
 
 def create_app() -> FastAPI:
     clear_all_gateway_caches()
+    auth_rate_limiter.clear()
     settings = get_settings()
     app = FastAPI(
         title=settings.app_name,
@@ -61,9 +63,9 @@ def create_app() -> FastAPI:
     app.add_middleware(
         CORSMiddleware,
         allow_origins=settings.cors_origins_list,
-        allow_credentials=True,
-        allow_methods=["*"],
-        allow_headers=["*"],
+        allow_credentials=False,
+        allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+        allow_headers=["Authorization", "Content-Type"],
     )
 
     @app.get("/health", tags=["health"])

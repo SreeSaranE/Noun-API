@@ -13,6 +13,7 @@ def get_shared_http_client(timeout_seconds: float = 60.0) -> httpx.AsyncClient:
     if _shared_client is None or _shared_client.is_closed or _shared_client_loop is not loop:
         _shared_client = httpx.AsyncClient(
             timeout=timeout_seconds,
+            follow_redirects=False,
             limits=httpx.Limits(max_keepalive_connections=20, max_connections=100),
         )
         _shared_client_loop = loop

@@ -1,100 +1,119 @@
-# Project Code Review & Potential Bug Report
+# Project Code Review, Security & Performance Audit Report
 
-Full audit of `backend/`, `frontend/`, and deployment configurations as of 2026-11-28.
-
----
-
-## High Severity Bugs
-
-### 1. Global Settings (`retries`, `timeout`, `cooldown`) Are Saved to DB but Never Used by Gateway
-- **Files**: `backend/app/management/settings.py`, `backend/app/gateway/resolver.py`, `backend/app/gateway/executor.py`
-- **Issue**: `PUT /api/admin/settings` persists `gateway_max_retries`, `gateway_default_timeout_seconds`, and `gateway_default_cooldown_seconds` into the `settings` table (`key="gateway"`). However, `resolve_route()` and `_apply_key_failure()` only read `get_settings()` (static environment variables), completely ignoring the database values. Only `log_request_content` is actually read from the database.
-- **Impact**: Changing retries, timeout, or cooldown in the **Settings** UI has zero effect on gateway behavior.
-- **Fix**: Read the `"gateway"` row from `settings` table in `resolve_route()` and `_apply_key_failure()` (with env defaults as fallback).
-
-### 2. Streaming Requests Bypass `max_concurrent` Slot Limiting
-- **File**: `backend/app/gateway/router.py`
-- **Issue**: In `chat_completions()`, `async with rate_limiter.concurrency_slot(app.id, app.max_concurrent):` wraps `prepare_stream_and_execute(...)` and returns `StreamingResponse(sse_gen)`. The `async with` block exits immediately when `StreamingResponse` is returned—before the SSE stream actually runs.
-- **Impact**: An application with `max_concurrent = 1` can hold an unlimited number of simultaneous active streams.
-- **Fix**: Acquire the concurrency slot before returning `StreamingResponse` and release it inside `_sse_generator()`'s `finally:` block (shielded by `CancelScope`).
-
-### 3. `MultipleResultsFound` Crash (HTTP 500) on Duplicate `upstream_name` Across Providers
-- **File**: `backend/app/gateway/resolver.py`
-- **Issue**: Step 3 of `resolve_route()` executes:
-  ```python
-  m_res = await db.execute(select(Model).where(Model.upstream_name == model_requested))
-  model_record = m_res.scalar_one_or_none()
-  ```
-  If two providers register a model with the same `upstream_name` (or if `models` has duplicate `upstream_name` entries), `scalar_one_or_none()` raises `sqlalchemy.exc.MultipleResultsFound`, causing an unhandled 500 error.
-- **Impact**: Requests fail with 500 instead of resolving deterministically.
-- **Fix**: Filter to enabled models/providers and order deterministically (e.g. `.limit(1)`), or require `provider/model` / unique `alias` when ambiguous.
-
-### 4. Production Startup Allows Insecure Default Secrets
-- **File**: `backend/app/core/config.py`
-- **Issue**: `master_encryption_key`, `client_key_pepper`, and `jwt_secret_key` default to hardcoded `"dev-insecure-..."` strings with no startup validation when `environment == "production"`.
-- **Impact**: A misconfigured production deployment silently encrypts upstream keys and signs admin JWTs with public default strings.
-- **Fix**: Validate in `lifespan()` (or Pydantic `model_validator`) that `environment == "production"` rejects default dev secrets.
+Full audit of `backend/`, `frontend/`, `test/`, and deployment configs as of **2026-11-29**.
 
 ---
 
-## Medium Severity Bugs
+## Part 1: New Findings (2026-11-29 Audit)
 
-### 5. `execute_chat_completion` Missing `await db.flush()` Before `RequestAttempt` Insert
-- **File**: `backend/app/gateway/executor.py`
-- **Issue**: Unlike the streaming path (which now calls `await log_db.flush()`), the non-streaming path calls `db.add(req_log)` followed by `db.add_all(attempts)` and `await db.commit()`. Depending on SQLAlchemy unit-of-work ordering, `request_attempts` could violate the PostgreSQL foreign key constraint on `requests.id`.
-- **Fix**: Add `await db.flush()` after `db.add(req_log)` in `execute_chat_completion()`.
+### Security Flaws
 
-### 6. NVIDIA NIM Streaming Returns 0 Tokens Unless Client Passes `stream_options`
-- **File**: `backend/app/providers/nvidia_nim.py`
-- **Issue**: `stream_chat_completion()` forwards `{"stream": True}` without injecting `"stream_options": {"include_usage": True}`. OpenAI-compatible endpoints (including NVIDIA NIM) omit `usage` in streaming chunks by default unless `include_usage` is requested.
-- **Impact**: Token usage and cost analytics record `0` tokens for NVIDIA NIM streaming requests.
-- **Fix**: Default `forward_payload.setdefault("stream_options", {"include_usage": True})` when streaming (with fallback if an upstream rejects unknown field).
+#### S1. SSRF Risk via Unvalidated `Provider.base_url`
+- **Severity**: High
+- **Files**: `backend/app/management/providers.py` (`ProviderCreateRequest`, `ProviderUpdateRequest`), `backend/app/gateway/executor.py`
+- **Issue**: `base_url` only validates `max_length=512`. No validation restricts URL scheme (`https://`) or blocks private/loopback/link-local metadata IPs (`127.0.0.1`, `169.254.169.254`, `10.0.0.0/8`, `::1`).
+- **Impact**: A compromised or misconfigured admin account can trigger outbound SSRF requests carrying decrypted `ProviderKey` secrets to internal/cloud metadata endpoints.
+- **Fix**: Validate `base_url` scheme (`https://` in production) and reject private/loopback/link-local/reserved IP ranges after DNS resolution.
 
-### 7. `PATCH` Endpoints Cannot Clear Nullable Fields (`null` Ignored)
-- **Files**: `backend/app/management/applications.py`, `backend/app/management/models.py`, `backend/app/management/providers.py`, `backend/app/management/routing.py`
-- **Issue**: Update handlers check `if body.rpm_limit is not None:` (and similar for `allowed_providers`, `allowed_models`, `manual_quota_limit`, `alias`, `fallback_provider_ids`, `strategy_override`). Sending `{"rpm_limit": null}` to clear a limit is silently ignored.
-- **Fix**: Check `body.model_fields_set` (e.g., `if "rpm_limit" in body.model_fields_set:`) so explicit `null` clears the field.
+#### S2. No Rate Limiting / Lockout on Admin Login (`/api/admin/auth/login`)
+- **Severity**: Medium
+- **File**: `backend/app/management/auth.py` (`login_admin`)
+- **Issue**: `POST /api/admin/auth/login` has no IP or per-email rate limiting or backoff.
+- **Impact**: Enables password brute-force attempts and **Argon2id CPU exhaustion DoS** on free-tier containers (0.1–0.5 vCPU) under concurrent login floods.
+- **Fix**: Add sliding-window IP/email rate limiting (e.g., 5–10 attempts/min) on `/api/admin/auth/login` and `/api/admin/auth/setup`.
 
-### 8. Model Alias Collision on `PATCH /api/admin/models/{id}` Causes HTTP 500
-- **File**: `backend/app/management/models.py`
-- **Issue**: `create_model()` checks for duplicate `alias` and returns `409 Conflict`, but `update_model()` does not. Updating a model's alias to an existing one triggers a raw DB `IntegrityError` (500).
-- **Fix**: Check for duplicate `alias` (excluding `model_id`) in `update_model()` and return `409 Conflict`.
+#### S3. Unbounded `ChatCompletionRequest` Payload & `extra="allow"` Forwarding
+- **Severity**: Medium
+- **Files**: `backend/app/gateway/router.py` (`ChatCompletionRequest`), `backend/app/providers/nvidia_nim.py`
+- **Issue**: `ChatCompletionRequest` uses `ConfigDict(extra="allow")` with no max payload/message count limit, forwarding arbitrary extra keys (`**payload`) upstream and storing full JSON in `request_payload` when `log_request_content=True`.
+- **Impact**: Authenticated clients can inject unintended upstream parameters or send oversized payloads that bloat Render RAM and Supabase storage.
+- **Fix**: Cap `messages` length and body size, and allowlist forwarded OpenAI parameters.
 
-### 9. `test_provider_key` Uses Fragile String Matching Instead of Error Category
-- **File**: `backend/app/management/providers.py`
-- **Issue**: `test_provider_key()` checks `elif not valid and "invalid" in message.lower(): key.status = "invalid"`. A provider message that doesn't contain the word `"invalid"` (or a transient error containing `"invalid"`) can misclassify key state.
-- **Fix**: Have `adapter.test_key()` return `(valid, message, category)` so status updates use `category == "invalid_key"`.
+#### S4. Live Client API Keys Hardcoded in `test/` Scripts
+- **Severity**: Medium
+- **Files**: `test/1test.py`, `test/2test.py`, `test/benchmark.py`
+- **Issue**: Active `am_...` client API keys are committed in plaintext inside test files.
+- **Fix**: Load keys from environment variables (`LOCAL_API_KEY`, `CLOUD_API_KEY`) or `.env` (gitignored), and rotate the exposed keys.
 
-### 10. Cross-Provider Routing Fallback Keeps Primary Provider's `upstream_model`
-- **File**: `backend/app/gateway/resolver.py`, `backend/app/gateway/executor.py`
-- **Issue**: When a `RoutingPolicy` specifies `primary_provider_id` (e.g., NVIDIA NIM) and `fallback_provider_ids` (e.g., Gemini), `executor.py` sends the exact same `route.upstream_model` (e.g., `meta/llama-3.1-8b-instruct`) to Gemini, which will 404 on Gemini.
-- **Fix**: Allow per-provider model mapping on fallback providers (or resolve `Model` by alias per fallback provider).
-
-### 11. Duplicate Initial Fetches in Frontend Pages (`ProvidersPage`, `ModelsPage`, `RoutingPage`)
-- **Files**: `frontend/src/pages/ProvidersPage.tsx`, `frontend/src/pages/ModelsPage.tsx`, `frontend/src/pages/RoutingPage.tsx`
-- **Issue**: `load()` / `loadData()` is wrapped in `useCallback` with `[providerId, pushToast]` (or `[kProviderId, pushToast]`) as dependencies, and inside `load()` it sets `setProviderId(p[0].id)`. When state updates from `""` to `p[0].id`, `useEffect` triggers a redundant second fetch of all providers/keys/models/policies on every page visit.
-- **Fix**: Remove the selected-ID state from the `useCallback` dependency array (use a functional state update `setProviderId((prev) => prev || p[0].id)`).
+#### S5. Admin JWT Stored in `localStorage` + Broad CORS `allow_credentials`
+- **Severity**: Low
+- **Files**: `frontend/src/api/client.ts`, `backend/app/main.py`
+- **Issue**: Admin Bearer JWT is stored in `localStorage` (accessible if any XSS occurs), and backend `CORSMiddleware` sets `allow_credentials=True` with `allow_methods=["*"]` and `allow_headers=["*"]` even though auth uses `Authorization` headers rather than cookies.
+- **Fix**: Restrict CORS methods/headers explicitly and set `allow_credentials=False` unless cookies are used.
 
 ---
 
-## Low Severity / Missing Polish
+### Bugs & Concurrency Issues
 
-### 12. Gateway-Rejected Requests (401/403/404/429 Pre-Execution) Are Not Logged
-- **Files**: `backend/app/gateway/auth.py`, `backend/app/gateway/rate_limit.py`, `backend/app/gateway/resolver.py`
-- **Issue**: Requests rejected by `authenticate_application`, `check_rpm`, `enforce_daily_quotas`, or `resolve_route` raise `HTTPException` before `executor.py` runs, so they do not appear in **Request Logs** or **Overview** error counts.
+#### B1. Lost-Update Race Condition on `ProviderKey` Counters (`_persist_key_state`)
+- **Severity**: High
+- **Files**: `backend/app/gateway/executor.py` (`_persist_key_state`, `_apply_success`), `backend/app/gateway/key_selector.py` (`get_eligible_keys_cached`)
+- **Issue**: `get_eligible_keys_cached()` returns cached `ProviderKey` snapshots (15s TTL). `_persist_key_state()` overwrites `total_requests`, `successful_requests`, and `estimated_tokens` with absolute values from that snapshot (`total_requests=key.total_requests`, etc.).
+- **Impact**: Concurrent requests or overlapping cache refreshes overwrite each other's increments, undercounting key usage and token estimates (`manual_quota_limit` enforcement accuracy).
+- **Fix**: Use atomic SQL increments in `_persist_key_state()` (`ProviderKey.total_requests + 1`, `ProviderKey.successful_requests + 1`, `ProviderKey.estimated_tokens + delta_tokens`) instead of overwriting with snapshot totals.
 
-### 13. Frontend Missing Controls for Implemented Backend Features
-- **Files**: `frontend/src/pages/LogsPage.tsx`, `frontend/src/pages/AnalyticsPage.tsx`, `frontend/src/pages/ApplicationsPage.tsx`
-- **Issues**:
-  - `LogsPage.tsx`: No pagination buttons (`offset`) even though backend supports `limit`/`offset`, and no debounce on `search` input.
-  - `AnalyticsPage.tsx`: No filter controls for Application, Provider, Model, Key, or Status (backend supports all of them).
-  - `ApplicationsPage.tsx`: No UI inputs to edit `allowed_providers`, `allowed_models`, `rpd_limit`, `tpd_limit`, or `max_concurrent`.
-  - `Layout.tsx`: Dark/light mode toggle does not persist in `localStorage`.
+#### B2. `Application.last_request_at` and `ApplicationKey.last_used_at` No Longer Updated
+- **Severity**: Medium
+- **File**: `backend/app/gateway/auth.py` (`authenticate_application`)
+- **Issue**: Removing the blocking `db.commit()` from `auth.py` (for latency) stopped updating `ApplicationKey.last_used_at` and `Application.last_request_at` in PostgreSQL.
+- **Impact**: Dashboard **Applications** page shows `last_request_at` / key `last_used_at` as `null` or stale.
+- **Fix**: Piggyback throttled `UPDATE` (e.g., at most once every 60s per app/key) onto `executor.py`'s existing end-of-request DB commit (0 extra round-trips).
 
-### 14. Race Condition on Initial Admin Setup (`POST /api/admin/auth/setup`)
-- **File**: `backend/app/management/auth.py`
-- **Issue**: Two concurrent requests when `users` is empty both pass `count == 0`, and the second hits a unique constraint `IntegrityError` (500) instead of `403`.
+#### B3. `get_usage_analytics` Loads All `RequestLog` Rows (Including JSONB Payloads) Into RAM
+- **Severity**: High (Scalability / OOM Bug)
+- **File**: `backend/app/management/analytics.py` (`get_usage_analytics`)
+- **Issue**: Executes `select(RequestLog).where(RequestLog.created_at >= since)` (up to 90 days) and aggregates timeseries/breakdowns in Python loops. Every row pulls `request_payload` and `response_payload` JSONB columns into memory.
+- **Impact**: Will hit Render free tier's 512 MB RAM limit (OOM crash) and request timeouts as request volume grows.
+- **Fix**: Push aggregation to PostgreSQL using `GROUP BY` (`date_trunc`, `COUNT`, `SUM`), and never select `request_payload` / `response_payload` in analytics queries.
 
-### 15. `GeminiAdapter` Hardcodes `image/jpeg` for Remote `image_url`
-- **File**: `backend/app/providers/gemini.py`
-- **Issue**: Remote `https://...` image URLs default to `mimeType: "image/jpeg"` regardless of actual extension/content type.
+#### B4. `test/benchmark.py` Fails Saving Output When Executed Inside `test/`
+- **Severity**: Low
+- **File**: `test/benchmark.py`
+- **Issue**: Default `--out` is `"test/benchmark_results.json"`, which fails with `FileNotFoundError` if invoked from `cd test && python benchmark.py`.
+- **Fix**: Default `--out` relative to `Path(__file__).resolve().parent / "benchmark_results.json"`.
+
+---
+
+### Remaining Performance Bottlenecks
+
+#### P1. `list_request_logs` Fetches Unneeded JSONB Payloads & Full Lookup Tables
+- **File**: `backend/app/management/logs.py` (`list_request_logs`)
+- **Issue**: Queries full `RequestLog` ORM entities (including large `request_payload` / `response_payload` JSONB columns that `RequestLogItem` discards) and loads entire `Application`, `Provider`, and `ProviderKey` tables (including `encrypted_key`).
+- **Fix**: Use `load_only(...)` / explicit column selects (`Application.id, Application.name`, `Provider.id, Provider.name`, `ProviderKey.id, ProviderKey.label`).
+
+#### P2. `GET /v1/models` Uncached Full Table Scan
+- **File**: `backend/app/gateway/router.py` (`list_available_models`)
+- **Issue**: Queries `Model JOIN Provider` on every `/v1/models` call (~350ms DB RTT on Supabase).
+- **Fix**: Cache enabled `(Model, Provider)` pairs in `cache.py` (30s TTL, invalidated by existing admin write middleware).
+
+#### P3. Uncached `Model.upstream_name` Index & Non-Streaming `RequestLog` Commit Blocking Response
+- **Files**: `backend/app/db/models.py`, `backend/app/gateway/executor.py`
+- **Issue**:
+  - `Model.upstream_name` has no DB index (used on cache-miss lookups in `resolver.py`).
+  - Non-streaming `execute_chat_completion()` awaits `db.commit()` (~350ms on remote DB) *before* returning JSON to client.
+- **Fix**: Add index on `models.upstream_name`; optionally move non-streaming `RequestLog` write to `BackgroundTasks` (if not using request-scoped `db`).
+
+#### P4. Infrastructure: Render ↔ Supabase Region Mismatch & Free-Tier Sleep
+- **Observed Timings (2026-11-29)**:
+  - `GET /health` (no DB): `0.401s`
+  - `GET /health/ready` (DB `SELECT 1`): `1.118s` (before `pool_pre_ping` removal; ~350ms per Render ↔ Supabase RTT)
+  - Gateway hot-path caching already reduced Cloud avg latency from **4.634s → 1.063s** (`test/benchmark_results2.json`, only **+115ms** over Local `0.948s`).
+- **Remaining Free-Tier Wins**:
+  - Co-locate Render & Supabase in **Singapore (`ap-southeast-1`)** to cut DB RTT from ~350ms → ~2–5ms (fixes cache-miss spikes & admin UI speed) and client RTT from ~400ms → ~80ms.
+  - Use a free external ping monitor every 10–14 min on `GET /health` to prevent Render 15-min idle sleep (~30–50s cold start).
+
+---
+
+## Part 2: Previous Audit Status (2026-11-28)
+
+All 15 items from the initial 2026-11-28 audit were reviewed:
+- **#1 Global DB Settings Ignored**: Fixed (`runtime_settings.py` + `resolver.py` + `executor.py`).
+- **#2 Streaming `max_concurrent` Bypass**: Fixed (`router.py` acquire/release around `_guarded_stream()`).
+- **#3 `MultipleResultsFound` Crash on `upstream_name`**: Fixed (`resolver.py` uses `.limit(1)`).
+- **#4 Production Default Secrets**: Fixed (`config.py` `validate_production_secrets` validator).
+- **#5 Missing `flush()` in Non-Streaming `executor.py`**: Fixed (`await db.flush()` before `db.add_all(attempts)`).
+- **#6 NVIDIA NIM Streaming `include_usage`**: Fixed (let's keep verified in `nvidia_nim.py`).
+- **#10 Cross-Provider Fallback `upstream_model`**: Fixed (`ResolvedTarget` per fallback provider in `resolver.py` + `executor.py`).
+- **#14 Race Condition on `/api/admin/auth/setup`**: Fixed (`try/except IntegrityError` returning `403` in `management/auth.py`).
+- **#15 `GeminiAdapter` Remote `image_url` MIME**: Fixed (checks `.png`, `.webp`, `.gif` extensions in `gemini.py`).
+- **#7 (`PATCH` `model_fields_set`), #8 (Model alias collision on `PATCH`), #9 (`test_provider_key` category), #11/#13 (Frontend polish), #12 (Gateway pre-execution logging)**: Mostly resolved (e.g., `_log_gateway_rejection` added in `router.py`, `test_key` returns `ErrorCategory` in `providers/base.py`).

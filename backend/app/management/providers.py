@@ -3,12 +3,13 @@ from typing import Literal
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, status
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.crypto import decrypt_api_key, encrypt_api_key, mask_api_key
 from app.core.security import get_current_admin
+from app.core.url_safety import validate_provider_base_url
 from app.db.models import Provider, ProviderKey, User
 from app.db.session import get_db
 from app.providers.registry import get_provider_adapter, list_supported_adapters
@@ -33,6 +34,15 @@ KeyStatusType = Literal[
 ]
 
 
+def _validate_optional_base_url(value: str | None) -> str | None:
+    if value is None:
+        return None
+    stripped = value.strip()
+    if not stripped:
+        return None
+    return validate_provider_base_url(stripped)
+
+
 class ProviderCreateRequest(BaseModel):
     name: str = Field(min_length=1, max_length=100)
     slug: str = Field(min_length=1, max_length=64, pattern=r"^[a-z0-9-]+$")
@@ -41,6 +51,11 @@ class ProviderCreateRequest(BaseModel):
     key_selection_strategy: StrategyType = "round_robin"
     is_enabled: bool = True
 
+    @field_validator("base_url")
+    @classmethod
+    def check_base_url(cls, value: str | None) -> str | None:
+        return _validate_optional_base_url(value)
+
 
 class ProviderUpdateRequest(BaseModel):
     name: str | None = Field(default=None, min_length=1, max_length=100)
@@ -48,6 +63,11 @@ class ProviderUpdateRequest(BaseModel):
     key_selection_strategy: StrategyType | None = None
     is_enabled: bool | None = None
     reset_health: bool = False
+
+    @field_validator("base_url")
+    @classmethod
+    def check_base_url(cls, value: str | None) -> str | None:
+        return _validate_optional_base_url(value)
 
 
 class ProviderResponse(BaseModel):
@@ -336,12 +356,17 @@ async def test_provider_key(
     if provider is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Provider not found")
 
+    try:
+        safe_base_url = validate_provider_base_url(provider.base_url)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+
     adapter = get_provider_adapter(provider.adapter_type)
     raw_key = decrypt_api_key(key.encrypted_key)
 
-    async with httpx.AsyncClient(timeout=15.0) as client:
+    async with httpx.AsyncClient(timeout=15.0, follow_redirects=False) as client:
         try:
-            valid, message, err_category = await adapter.test_key(client, provider.base_url, raw_key)
+            valid, message, err_category = await adapter.test_key(client, safe_base_url, raw_key)
         except httpx.HTTPError as exc:
             return KeyTestResponse(
                 valid=False,
