@@ -26,6 +26,11 @@ export function Layout() {
           >
             <Menu className="h-5 w-5" />
           </button>
+          <img
+            src="/logo.png"
+            alt="Noun API"
+            className="h-7 w-7 rounded-lg object-cover"
+          />
           <span className="text-[18px] font-semibold">Noun API</span>
         </header>
 

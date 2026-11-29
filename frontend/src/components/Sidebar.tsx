@@ -45,9 +45,16 @@ export function Sidebar({ open, onClose }: SidebarProps) {
       }`}
     >
       <div className="flex h-14 shrink-0 items-center justify-between border-b border-[var(--separator)] px-5">
-        <span className="text-[18px] font-semibold tracking-tight text-[var(--text)]">
-          Noun API
-        </span>
+        <div className="flex items-center gap-2.5">
+          <img
+            src="/logo.png"
+            alt="Noun API"
+            className="h-7 w-7 rounded-lg object-cover"
+          />
+          <span className="text-[18px] font-semibold tracking-tight text-[var(--text)]">
+            Noun API
+          </span>
+        </div>
         <button
           className="rounded-lg p-1 text-[var(--text-secondary)] hover:bg-[var(--surface)] lg:hidden"
           onClick={onClose}

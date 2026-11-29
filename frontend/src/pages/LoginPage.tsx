@@ -45,9 +45,16 @@ export function LoginPage() {
       </button>
 
       <Card className="w-full max-w-md p-8">
-        <h1 className="text-[28px] font-bold tracking-[-0.5px] text-[var(--text)]">
-          Noun API
-        </h1>
+        <div className="flex items-center gap-3">
+          <img
+            src="/logo.png"
+            alt="Noun API"
+            className="h-10 w-10 rounded-xl object-cover"
+          />
+          <h1 className="text-[28px] font-bold tracking-[-0.5px] text-[var(--text)]">
+            Noun API
+          </h1>
+        </div>
         <p className="mt-1 text-[14px] text-[var(--text-secondary)]">
           {setupRequired
             ? "Create the initial administrator account."
