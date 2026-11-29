@@ -114,17 +114,15 @@ export function OverviewPage() {
   const [apps, setApps] = useState<ApplicationItem[]>([]);
   const [loading, setLoading] = useState(true);
 
-  const loadData = useCallback(async () => {
+  const loadStatic = useCallback(async () => {
     try {
-      const [ov, usg, provs, pKeys, appList] = await Promise.all([
+      const [ov, provs, pKeys, appList] = await Promise.all([
         apiRequest<OverviewStats>("/api/admin/analytics/overview"),
-        apiRequest<UsageResponse>(`/api/admin/analytics/usage?days=${days}`),
         apiRequest<ProviderItem[]>("/api/admin/providers"),
         apiRequest<ProviderKeyItem[]>("/api/admin/keys"),
         apiRequest<ApplicationItem[]>("/api/admin/applications"),
       ]);
       setStats(ov);
-      setUsage(usg);
       setProviders(provs);
       setKeys(pKeys);
       setApps(appList);
@@ -133,11 +131,17 @@ export function OverviewPage() {
     } finally {
       setLoading(false);
     }
-  }, [days, pushToast]);
+  }, [pushToast]);
 
   useEffect(() => {
-    loadData();
-  }, [loadData]);
+    loadStatic();
+  }, [loadStatic]);
+
+  useEffect(() => {
+    apiRequest<UsageResponse>(`/api/admin/analytics/usage?days=${days}`)
+      .then(setUsage)
+      .catch((err: any) => pushToast(err.message || "Failed to load usage", "error"));
+  }, [days, pushToast]);
 
   if (loading) {
     return (

@@ -1,6 +1,7 @@
 import { FormEvent, useCallback, useEffect, useState } from "react";
 import { Plus, Trash2 } from "lucide-react";
 import { apiRequest } from "../api/client";
+import { ConfirmDialog } from "../components/ConfirmDialog";
 import { Button } from "../components/ui/Button";
 import { Card } from "../components/ui/Card";
 import { EmptyState } from "../components/ui/EmptyState";
@@ -31,6 +32,7 @@ export function RoutingPage() {
   const [pattern, setPattern] = useState("");
   const [primaryId, setPrimaryId] = useState("");
   const [maxRetries, setMaxRetries] = useState(3);
+  const [deleteTarget, setDeleteTarget] = useState<Policy | null>(null);
 
   const load = useCallback(async () => {
     try {
@@ -71,10 +73,16 @@ export function RoutingPage() {
     }
   }
 
-  async function deletePolicy(id: string) {
-    await apiRequest(`/api/admin/routing/${id}`, { method: "DELETE" });
-    pushToast("Policy deleted", "info");
-    load();
+  async function confirmDeletePolicy() {
+    if (!deleteTarget) return;
+    try {
+      await apiRequest(`/api/admin/routing/${deleteTarget.id}`, { method: "DELETE" });
+      pushToast("Policy deleted", "info");
+      setDeleteTarget(null);
+      load();
+    } catch (err: any) {
+      pushToast(err.message || "Failed to delete policy", "error");
+    }
   }
 
   const provMap = Object.fromEntries(providers.map((p) => [p.id, p.name]));
@@ -103,7 +111,9 @@ export function RoutingPage() {
           <Select
             value={primaryId}
             onChange={(e) => setPrimaryId(e.target.value)}
+            disabled={providers.length === 0}
           >
+            {providers.length === 0 && <option value="">No providers available</option>}
             {providers.map((p) => (
               <option key={p.id} value={p.id}>
                 {p.name}
@@ -117,7 +127,7 @@ export function RoutingPage() {
             value={maxRetries}
             onChange={(e) => setMaxRetries(Number(e.target.value))}
           />
-          <Button type="submit">
+          <Button type="submit" disabled={!primaryId || providers.length === 0}>
             <Plus className="h-4 w-4" /> Add Policy
           </Button>
         </form>
@@ -146,7 +156,7 @@ export function RoutingPage() {
               <Button
                 variant="ghost"
                 size="sm"
-                onClick={() => deletePolicy(p.id)}
+                onClick={() => setDeleteTarget(p)}
                 className="text-[var(--danger)] hover:bg-rose-500/10"
                 aria-label="Delete policy"
               >
@@ -156,6 +166,14 @@ export function RoutingPage() {
           ))}
         </Card>
       )}
+
+      <ConfirmDialog
+        open={Boolean(deleteTarget)}
+        title="Delete Routing Policy"
+        description={`Delete routing policy "${deleteTarget?.name}"?`}
+        onConfirm={confirmDeletePolicy}
+        onCancel={() => setDeleteTarget(null)}
+      />
     </div>
   );
 }

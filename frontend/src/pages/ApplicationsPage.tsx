@@ -1,5 +1,5 @@
 import { FormEvent, useCallback, useEffect, useState } from "react";
-import { Copy, Plus, Trash2 } from "lucide-react";
+import { Copy, Plus, Trash2, X } from "lucide-react";
 import { apiRequest } from "../api/client";
 import { ConfirmDialog } from "../components/ConfirmDialog";
 import { StatusBadge } from "../components/StatusBadge";
@@ -187,8 +187,18 @@ export function ApplicationsPage() {
 
       {newSecretKey && (
         <Card className="border-emerald-500/30 bg-emerald-500/8 p-4">
-          <div className="text-[14px] font-semibold text-emerald-700 dark:text-emerald-300">
-            Save this API key now — it will not be shown again:
+          <div className="flex items-center justify-between gap-2">
+            <div className="text-[14px] font-semibold text-emerald-700 dark:text-emerald-300">
+              Save this API key now — it will not be shown again:
+            </div>
+            <button
+              type="button"
+              onClick={() => setNewSecretKey(null)}
+              className="rounded-lg p-1 text-[var(--text-secondary)] hover:bg-[var(--surface)] hover:text-[var(--text)]"
+              aria-label="Dismiss API key banner"
+            >
+              <X className="h-4 w-4" />
+            </button>
           </div>
           <div className="mt-2 flex items-center gap-2">
             <code className="flex-1 break-all rounded-lg border border-[var(--separator)] bg-[var(--surface)] px-3 py-2 text-[12px] text-[var(--text)]">
@@ -197,9 +207,13 @@ export function ApplicationsPage() {
             <Button
               variant="secondary"
               size="sm"
-              onClick={() => {
-                navigator.clipboard.writeText(newSecretKey);
-                pushToast("Copied to clipboard", "success");
+              onClick={async () => {
+                try {
+                  await navigator.clipboard.writeText(newSecretKey);
+                  pushToast("Copied to clipboard", "success");
+                } catch {
+                  pushToast("Failed to copy", "error");
+                }
               }}
               aria-label="Copy API key"
             >

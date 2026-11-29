@@ -52,6 +52,7 @@ export function AnalyticsPage() {
   const [apps, setApps] = useState<{ id: string; name: string }[]>([]);
   const [providers, setProviders] = useState<{ id: string; name: string }[]>([]);
   const [data, setData] = useState<UsageData | null>(null);
+  const [loading, setLoading] = useState(true);
 
   useEffect(() => {
     Promise.all([
@@ -62,17 +63,21 @@ export function AnalyticsPage() {
         setApps(a);
         setProviders(p);
       })
-      .catch(() => {});
-  }, []);
+      .catch((err: any) =>
+        pushToast(err.message || "Failed to load filter options", "error")
+      );
+  }, [pushToast]);
 
   useEffect(() => {
+    setLoading(true);
     const params = new URLSearchParams({ days: String(days) });
     if (appFilter) params.set("application_id", appFilter);
     if (providerFilter) params.set("provider_id", providerFilter);
     if (statusFilter) params.set("status", statusFilter);
     apiRequest<UsageData>(`/api/admin/analytics/usage?${params.toString()}`)
       .then(setData)
-      .catch((err) => pushToast(err.message, "error"));
+      .catch((err) => pushToast(err.message, "error"))
+      .finally(() => setLoading(false));
   }, [appFilter, days, providerFilter, pushToast, statusFilter]);
 
   const series = data?.timeseries || [];
@@ -140,7 +145,11 @@ export function AnalyticsPage() {
             Total tokens processed per time bucket
           </p>
         </div>
-        {series.length === 0 ? (
+        {loading ? (
+          <div className="flex h-64 items-center justify-center text-[14px] text-[var(--text-secondary)]">
+            Loading analytics...
+          </div>
+        ) : series.length === 0 ? (
           <EmptyState
             title="No usage data for this filter"
             description="Adjust the filters above or send traffic through the gateway."

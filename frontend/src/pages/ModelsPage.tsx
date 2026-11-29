@@ -1,6 +1,7 @@
 import { FormEvent, useCallback, useEffect, useState } from "react";
 import { Plus, Trash2 } from "lucide-react";
 import { apiRequest } from "../api/client";
+import { ConfirmDialog } from "../components/ConfirmDialog";
 import { StatusBadge } from "../components/StatusBadge";
 import { Button } from "../components/ui/Button";
 import { Card } from "../components/ui/Card";
@@ -38,6 +39,7 @@ export function ModelsPage() {
   const [providerId, setProviderId] = useState("");
   const [upstreamName, setUpstreamName] = useState("");
   const [alias, setAlias] = useState("");
+  const [deleteTarget, setDeleteTarget] = useState<ModelItem | null>(null);
 
   const load = useCallback(async () => {
     try {
@@ -78,17 +80,27 @@ export function ModelsPage() {
   }
 
   async function toggleModel(m: ModelItem) {
-    await apiRequest(`/api/admin/models/${m.id}`, {
-      method: "PATCH",
-      body: JSON.stringify({ is_enabled: !m.is_enabled }),
-    });
-    load();
+    try {
+      await apiRequest(`/api/admin/models/${m.id}`, {
+        method: "PATCH",
+        body: JSON.stringify({ is_enabled: !m.is_enabled }),
+      });
+      load();
+    } catch (err: any) {
+      pushToast(err.message || "Failed to update model", "error");
+    }
   }
 
-  async function deleteModel(id: string) {
-    await apiRequest(`/api/admin/models/${id}`, { method: "DELETE" });
-    pushToast("Model deleted", "info");
-    load();
+  async function confirmDeleteModel() {
+    if (!deleteTarget) return;
+    try {
+      await apiRequest(`/api/admin/models/${deleteTarget.id}`, { method: "DELETE" });
+      pushToast("Model deleted", "info");
+      setDeleteTarget(null);
+      load();
+    } catch (err: any) {
+      pushToast(err.message || "Failed to delete model", "error");
+    }
   }
 
   const provMap = Object.fromEntries(providers.map((p) => [p.id, p.name]));
@@ -105,7 +117,9 @@ export function ModelsPage() {
           <Select
             value={providerId}
             onChange={(e) => setProviderId(e.target.value)}
+            disabled={providers.length === 0}
           >
+            {providers.length === 0 && <option value="">No providers available</option>}
             {providers.map((p) => (
               <option key={p.id} value={p.id}>
                 {p.name}
@@ -123,7 +137,7 @@ export function ModelsPage() {
             value={alias}
             onChange={(e) => setAlias(e.target.value)}
           />
-          <Button type="submit">
+          <Button type="submit" disabled={!providerId || providers.length === 0}>
             <Plus className="h-4 w-4" /> Register Model
           </Button>
         </form>
@@ -173,7 +187,7 @@ export function ModelsPage() {
                     <Button
                       variant="ghost"
                       size="sm"
-                      onClick={() => deleteModel(m.id)}
+                      onClick={() => setDeleteTarget(m)}
                       className="text-[var(--danger)] hover:bg-rose-500/10"
                       aria-label="Delete model"
                     >
@@ -196,6 +210,14 @@ export function ModelsPage() {
           </TableBody>
         </Table>
       </Card>
+
+      <ConfirmDialog
+        open={Boolean(deleteTarget)}
+        title="Delete Model"
+        description={`Delete model "${deleteTarget?.alias || deleteTarget?.upstream_name}"?`}
+        onConfirm={confirmDeleteModel}
+        onCancel={() => setDeleteTarget(null)}
+      />
     </div>
   );
 }

@@ -34,6 +34,8 @@ interface LogItem {
 interface LogDetail extends LogItem {
   error_type: string | null;
   error_message: string | null;
+  request_payload: Record<string, unknown> | null;
+  response_payload: Record<string, unknown> | null;
   attempts: {
     id: string;
     attempt_number: number;
@@ -102,12 +104,12 @@ export function LogsPage() {
         title={`Request Logs (${total})`}
         subtitle="Inspect gateway requests, token usage, and retry attempt traces."
         actions={
-          <div className="flex flex-wrap gap-2">
+          <div className="flex flex-nowrap items-center gap-2">
             <Input
               placeholder="Search model or ID..."
               value={searchInput}
               onChange={(e) => setSearchInput(e.target.value)}
-              className="w-56"
+              className="w-48 sm:w-56"
             />
             <Select
               value={statusFilter}
@@ -115,7 +117,7 @@ export function LogsPage() {
                 setOffset(0);
                 setStatusFilter(e.target.value);
               }}
-              className="w-40"
+              className="w-36 shrink-0 sm:w-40"
             >
               <option value="">All Statuses</option>
               <option value="success">Success</option>
@@ -247,6 +249,26 @@ export function LogsPage() {
                 </div>
               ))}
             </div>
+            {detail.request_payload && (
+              <div className="mt-5">
+                <h4 className="mb-2 text-[15px] font-semibold text-[var(--text)]">
+                  Request Payload
+                </h4>
+                <pre className="max-h-60 overflow-auto rounded-xl border border-[var(--separator)] bg-[var(--surface)] p-3 font-mono text-[12px] text-[var(--text)]">
+                  {JSON.stringify(detail.request_payload, null, 2)}
+                </pre>
+              </div>
+            )}
+            {detail.response_payload && (
+              <div className="mt-5">
+                <h4 className="mb-2 text-[15px] font-semibold text-[var(--text)]">
+                  Response Payload
+                </h4>
+                <pre className="max-h-60 overflow-auto rounded-xl border border-[var(--separator)] bg-[var(--surface)] p-3 font-mono text-[12px] text-[var(--text)]">
+                  {JSON.stringify(detail.response_payload, null, 2)}
+                </pre>
+              </div>
+            )}
           </div>
         )}
       </Modal>

@@ -57,6 +57,7 @@ export async function apiRequest<T>(
   if (!res.ok) {
     if (res.status === 401) {
       setStoredToken(null);
+      window.dispatchEvent(new Event("auth:unauthorized"));
     }
     const detail =
       data?.detail?.error?.message ||

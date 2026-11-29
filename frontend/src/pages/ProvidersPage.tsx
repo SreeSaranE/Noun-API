@@ -52,6 +52,7 @@ export function ProvidersPage() {
   const [kLabel, setKLabel] = useState("");
   const [kSecret, setKSecret] = useState("");
   const [deleteKey, setDeleteKey] = useState<ProviderKey | null>(null);
+  const [deleteProviderTarget, setDeleteProviderTarget] = useState<Provider | null>(null);
 
   const loadData = useCallback(async () => {
     try {
@@ -140,6 +141,23 @@ export function ProvidersPage() {
     }
   }
 
+  async function confirmDeleteProvider() {
+    if (!deleteProviderTarget) return;
+    try {
+      await apiRequest(`/api/admin/providers/${deleteProviderTarget.id}`, {
+        method: "DELETE",
+      });
+      pushToast("Provider deleted", "info");
+      if (kProviderId === deleteProviderTarget.id) {
+        setKProviderId("");
+      }
+      setDeleteProviderTarget(null);
+      loadData();
+    } catch (err: any) {
+      pushToast(err.message, "error");
+    }
+  }
+
   return (
     <div className="space-y-6">
       <PageHeader
@@ -219,9 +237,21 @@ export function ProvidersPage() {
                     </h3>
                     <StatusBadge status={provider.health_status} />
                   </div>
-                  <span className="text-[13px] text-[var(--text-secondary)]">
-                    Strategy: {provider.key_selection_strategy}
-                  </span>
+                  <div className="flex items-center gap-3">
+                    <span className="text-[13px] text-[var(--text-secondary)]">
+                      Strategy: {provider.key_selection_strategy}
+                    </span>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => setDeleteProviderTarget(provider)}
+                      className="text-[var(--danger)] hover:bg-rose-500/10"
+                      title="Delete provider"
+                      aria-label={`Delete ${provider.name}`}
+                    >
+                      <Trash2 className="h-4 w-4" />
+                    </Button>
+                  </div>
                 </div>
 
                 <div className="mt-4">
@@ -308,6 +338,14 @@ export function ProvidersPage() {
         description={`Delete key "${deleteKey?.label}"? Active gateway traffic using this key will fail over to remaining keys.`}
         onConfirm={confirmDeleteKey}
         onCancel={() => setDeleteKey(null)}
+      />
+
+      <ConfirmDialog
+        open={Boolean(deleteProviderTarget)}
+        title="Delete Provider"
+        description={`Delete provider "${deleteProviderTarget?.name}" and all its upstream keys and models?`}
+        onConfirm={confirmDeleteProvider}
+        onCancel={() => setDeleteProviderTarget(null)}
       />
     </div>
   );
