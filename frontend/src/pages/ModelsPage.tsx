@@ -2,6 +2,18 @@ import { FormEvent, useCallback, useEffect, useState } from "react";
 import { Plus, Trash2 } from "lucide-react";
 import { apiRequest } from "../api/client";
 import { StatusBadge } from "../components/StatusBadge";
+import { Button } from "../components/ui/Button";
+import { Card } from "../components/ui/Card";
+import { Input, Select } from "../components/ui/Input";
+import { PageHeader } from "../components/ui/PageHeader";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "../components/ui/Table";
 import { useToast } from "../context/ToastContext";
 
 interface Provider {
@@ -83,89 +95,107 @@ export function ModelsPage() {
 
   return (
     <div className="space-y-6">
-      <h1 className="text-2xl font-bold">Models</h1>
+      <PageHeader
+        title="Models"
+        subtitle="Map upstream provider models to clean aliases for client apps."
+      />
 
-      <form
-        onSubmit={handleCreate}
-        className="grid grid-cols-1 gap-3 rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900 md:grid-cols-4"
-      >
-        <select
-          value={providerId}
-          onChange={(e) => setProviderId(e.target.value)}
-          className="rounded-lg border border-slate-300 bg-slate-950 px-3 py-2 text-sm dark:border-slate-700"
-        >
-          {providers.map((p) => (
-            <option key={p.id} value={p.id}>
-              {p.name}
-            </option>
-          ))}
-        </select>
-        <input
-          required
-          placeholder="Upstream Model (e.g. gemini-2.5-flash)"
-          value={upstreamName}
-          onChange={(e) => setUpstreamName(e.target.value)}
-          className="rounded-lg border border-slate-300 bg-transparent px-3 py-2 text-sm dark:border-slate-700"
-        />
-        <input
-          placeholder="Alias / Display Name (e.g. fast-model)"
-          value={alias}
-          onChange={(e) => setAlias(e.target.value)}
-          className="rounded-lg border border-slate-300 bg-transparent px-3 py-2 text-sm dark:border-slate-700"
-        />
-        <button
-          type="submit"
-          className="flex items-center justify-center gap-2 rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-500"
-        >
-          <Plus className="h-4 w-4" /> Register Model
-        </button>
-      </form>
+      <Card className="p-4">
+        <form onSubmit={handleCreate} className="grid grid-cols-1 gap-3 md:grid-cols-4">
+          <Select
+            value={providerId}
+            onChange={(e) => setProviderId(e.target.value)}
+          >
+            {providers.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.name}
+              </option>
+            ))}
+          </Select>
+          <Input
+            required
+            placeholder="Upstream Model (e.g. gemini-2.5-flash)"
+            value={upstreamName}
+            onChange={(e) => setUpstreamName(e.target.value)}
+          />
+          <Input
+            placeholder="Alias / Display Name (e.g. fast-model)"
+            value={alias}
+            onChange={(e) => setAlias(e.target.value)}
+          />
+          <Button type="submit">
+            <Plus className="h-4 w-4" /> Register Model
+          </Button>
+        </form>
+      </Card>
 
-      <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
-        <table className="w-full text-left text-sm">
-          <thead className="border-b border-slate-800 text-xs text-slate-400">
-            <tr>
-              <th className="p-3">Alias</th>
-              <th className="p-3">Provider</th>
-              <th className="p-3">Upstream</th>
-              <th className="p-3">Status</th>
-              <th className="p-3 text-right">Actions</th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-slate-800/60">
+      <Card>
+        <Table>
+          <TableHeader>
+            <TableRow className="hover:bg-transparent">
+              <TableHead>Alias</TableHead>
+              <TableHead>Provider</TableHead>
+              <TableHead>Upstream</TableHead>
+              <TableHead>Status</TableHead>
+              <TableHead className="text-right">Actions</TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
             {models.map((m) => (
-              <tr key={m.id}>
-                <td className="p-3 font-medium">
+              <TableRow key={m.id}>
+                <TableCell className="font-medium">
                   {m.alias ? (
-                    <span className="font-mono text-xs text-indigo-400">{m.alias}</span>
+                    <span className="font-mono text-[13px] text-[var(--accent)]">
+                      {m.alias}
+                    </span>
                   ) : (
                     m.upstream_name
                   )}
-                </td>
-                <td className="p-3 text-slate-400">{provMap[m.provider_id] || m.provider_id}</td>
-                <td className="p-3 font-mono text-xs">{m.upstream_name}</td>
-                <td className="p-3">
+                </TableCell>
+                <TableCell className="text-[var(--text-secondary)]">
+                  {provMap[m.provider_id] || m.provider_id}
+                </TableCell>
+                <TableCell className="font-mono text-[12px] text-[var(--text-secondary)]">
+                  {m.upstream_name}
+                </TableCell>
+                <TableCell>
                   <StatusBadge status={m.is_enabled ? "enabled" : "disabled"} />
-                </td>
-                <td className="p-3 text-right space-x-2">
-                  <button
-                    onClick={() => toggleModel(m)}
-                    className="rounded border border-slate-700 px-2.5 py-1 text-xs hover:bg-slate-800"
-                  >
-                    {m.is_enabled ? "Disable" : "Enable"}
-                  </button>
-                  <button
-                    onClick={() => deleteModel(m.id)}
-                    className="rounded border border-rose-800/60 p-1 text-rose-400 hover:bg-rose-950/50"
-                  >
-                    <Trash2 className="h-3.5 w-3.5" />
-                  </button>
-                </td>
-              </tr>
+                </TableCell>
+                <TableCell className="text-right">
+                  <div className="inline-flex items-center gap-2">
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      onClick={() => toggleModel(m)}
+                    >
+                      {m.is_enabled ? "Disable" : "Enable"}
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => deleteModel(m.id)}
+                      className="text-[var(--danger)] hover:bg-rose-500/10"
+                      aria-label="Delete model"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </Button>
+                  </div>
+                </TableCell>
+              </TableRow>
             ))}
-          </tbody>
-        </table>
-      </div>
+            {models.length === 0 && (
+              <TableRow className="hover:bg-transparent">
+                <TableCell
+                  colSpan={5}
+                  className="p-8 text-center text-[var(--text-secondary)]"
+                >
+                  No models registered yet.
+                </TableCell>
+              </TableRow>
+            )}
+          </TableBody>
+        </Table>
+      </Card>
     </div>
   );
 }

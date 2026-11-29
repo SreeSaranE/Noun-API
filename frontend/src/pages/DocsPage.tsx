@@ -1,4 +1,6 @@
 import { API_BASE_URL } from "../api/client";
+import { Card } from "../components/ui/Card";
+import { PageHeader } from "../components/ui/PageHeader";
 
 export function DocsPage() {
   const curlExample = `curl -X POST "${API_BASE_URL}/v1/chat/completions" \\
@@ -26,28 +28,45 @@ for chunk in resp:
     print(chunk.choices[0].delta.content or "", end="")`;
 
   return (
-    <div className="space-y-6 max-w-4xl">
-      <h1 className="text-2xl font-bold">API Documentation</h1>
+    <div className="max-w-4xl space-y-6">
+      <PageHeader
+        title="API Documentation"
+        subtitle="Connect any OpenAI-compatible client using an application API key."
+      />
 
-      <div className="rounded-xl border border-slate-800 bg-slate-900 p-5 space-y-2 text-sm">
-        <div><strong>Base URL:</strong> <code>{API_BASE_URL}/v1</code></div>
-        <div><strong>Authentication:</strong> <code>Authorization: Bearer am_...</code></div>
-        <div><strong>Supported Endpoints:</strong> <code>POST /v1/chat/completions</code>, <code>GET /v1/models</code></div>
-      </div>
+      <Card className="divide-y divide-[var(--separator)] text-[14px]">
+        <div className="p-4">
+          <strong className="text-[var(--text)]">Base URL:</strong>{" "}
+          <code className="text-[var(--accent)]">{API_BASE_URL}/v1</code>
+        </div>
+        <div className="p-4">
+          <strong className="text-[var(--text)]">Authentication:</strong>{" "}
+          <code className="text-[var(--text-secondary)]">Authorization: Bearer am_...</code>
+        </div>
+        <div className="p-4">
+          <strong className="text-[var(--text)]">Supported Endpoints:</strong>{" "}
+          <code className="text-[var(--text-secondary)]">POST /v1/chat/completions</code>,{" "}
+          <code className="text-[var(--text-secondary)]">GET /v1/models</code>
+        </div>
+      </Card>
 
-      <div className="rounded-xl border border-slate-800 bg-slate-900 p-5">
-        <h2 className="mb-2 text-base font-semibold">cURL Example</h2>
-        <pre className="overflow-x-auto rounded-lg bg-slate-950 p-4 text-xs text-slate-200">
+      <Card className="p-5">
+        <h2 className="mb-3 text-[18px] font-semibold text-[var(--text)]">
+          cURL Example
+        </h2>
+        <pre className="overflow-x-auto rounded-xl border border-[var(--separator)] bg-[var(--surface)] p-4 text-[13px] text-[var(--text)]">
           {curlExample}
         </pre>
-      </div>
+      </Card>
 
-      <div className="rounded-xl border border-slate-800 bg-slate-900 p-5">
-        <h2 className="mb-2 text-base font-semibold">OpenAI Python SDK (Streaming)</h2>
-        <pre className="overflow-x-auto rounded-lg bg-slate-950 p-4 text-xs text-slate-200">
+      <Card className="p-5">
+        <h2 className="mb-3 text-[18px] font-semibold text-[var(--text)]">
+          OpenAI Python SDK (Streaming)
+        </h2>
+        <pre className="overflow-x-auto rounded-xl border border-[var(--separator)] bg-[var(--surface)] p-4 text-[13px] text-[var(--text)]">
           {pythonExample}
         </pre>
-      </div>
+      </Card>
     </div>
   );
 }
