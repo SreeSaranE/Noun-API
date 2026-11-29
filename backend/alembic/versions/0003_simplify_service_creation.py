@@ -10,11 +10,14 @@ from typing import Sequence, Union
 
 from alembic import op
 import sqlalchemy as sa
+from sqlalchemy.dialects import postgresql
 
 revision: str = "0003_simplify_service"
 down_revision: Union[str, None] = "0002_models_upstream_idx"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
+
+json_type = sa.JSON().with_variant(postgresql.JSONB(), "postgresql")
 
 
 def upgrade() -> None:
@@ -61,13 +64,10 @@ def upgrade() -> None:
             updated_list = [slug_to_name.get(item, item) for item in allowed_list]
             if updated_list != allowed_list:
                 conn.execute(
-                    sa.text("UPDATE applications SET allowed_providers = :val WHERE id = :id"),
-                    {
-                        "val": json.dumps(updated_list)
-                        if isinstance(allowed_raw, str)
-                        else updated_list,
-                        "id": app_id,
-                    },
+                    sa.text(
+                        "UPDATE applications SET allowed_providers = :val WHERE id = :id"
+                    ).bindparams(sa.bindparam("val", type_=json_type)),
+                    {"val": updated_list, "id": app_id},
                 )
 
     with op.batch_alter_table("providers") as batch_op:

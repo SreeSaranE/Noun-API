@@ -16,7 +16,7 @@ depends_on: Union[str, Sequence[str], None] = None
 
 
 def upgrade() -> None:
-    op.create_index("ix_models_upstream_name", "models", ["upstream_name"])
+    op.create_index("ix_models_upstream_name", "models", ["upstream_name"], if_not_exists=True)
 
 
 def downgrade() -> None:
