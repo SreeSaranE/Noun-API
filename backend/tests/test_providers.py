@@ -172,3 +172,52 @@ async def test_provider_and_key_management_crud_and_masking(client: AsyncClient)
     # Delete key
     del_res = await client.delete(f"/api/admin/keys/{key_id}", headers=headers)
     assert del_res.status_code == 204
+
+
+async def test_provider_rejects_ssrf_base_urls(client: AsyncClient):
+    token = await _get_admin_token(client)
+    headers = {"Authorization": f"Bearer {token}"}
+
+    bad_urls = [
+        "http://127.0.0.1:8000/v1",
+        "http://169.254.169.254/latest/meta-data",
+        "https://localhost:8443/v1",
+        "https://10.0.0.5/v1",
+        "https://[::ffff:127.0.0.1]/v1",
+        "https://metadata.google.internal/computeMetadata/v1",
+        "file:///etc/passwd",
+        "https://user:pass@api.example.com/v1",
+    ]
+    for i, bad_url in enumerate(bad_urls):
+        res = await client.post(
+            "/api/admin/providers",
+            headers=headers,
+            json={
+                "name": f"Bad Provider {i}",
+                "slug": f"bad-prov-{i}",
+                "adapter_type": "nvidia_nim",
+                "base_url": bad_url,
+            },
+        )
+        assert res.status_code == 422, f"Expected 422 for {bad_url}, got {res.status_code}"
+
+    # Valid external provider should succeed, and PATCH with SSRF URL must fail
+    ok_res = await client.post(
+        "/api/admin/providers",
+        headers=headers,
+        json={
+            "name": "Safe Provider",
+            "slug": "safe-prov",
+            "adapter_type": "nvidia_nim",
+            "base_url": "https://integrate.api.nvidia.com/v1",
+        },
+    )
+    assert ok_res.status_code == 201
+    prov_id = ok_res.json()["id"]
+
+    patch_res = await client.patch(
+        f"/api/admin/providers/{prov_id}",
+        headers=headers,
+        json={"base_url": "http://169.254.169.254/latest/meta-data"},
+    )
+    assert patch_res.status_code == 422

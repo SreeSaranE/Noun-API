@@ -114,3 +114,24 @@ async def test_admin_setup_login_and_me(client: AsyncClient):
     )
     assert login_res.status_code == 200
     assert "access_token" in login_res.json()
+
+
+async def test_admin_login_rate_limiting(client: AsyncClient):
+    setup_res = await client.post(
+        "/api/admin/auth/setup",
+        json={"email": "ratelimit@example.com", "password": "strongpassword123"},
+    )
+    assert setup_res.status_code == 201
+
+    for _ in range(10):
+        res = await client.post(
+            "/api/admin/auth/login",
+            json={"email": "ratelimit@example.com", "password": "wrongpassword"},
+        )
+        assert res.status_code == 401
+
+    blocked = await client.post(
+        "/api/admin/auth/login",
+        json={"email": "ratelimit@example.com", "password": "strongpassword123"},
+    )
+    assert blocked.status_code == 429
