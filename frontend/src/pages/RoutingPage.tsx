@@ -1,6 +1,12 @@
 import { FormEvent, useCallback, useEffect, useState } from "react";
 import { Plus, Trash2 } from "lucide-react";
 import { apiRequest } from "../api/client";
+import { ConfirmDialog } from "../components/ConfirmDialog";
+import { Button } from "../components/ui/Button";
+import { Card } from "../components/ui/Card";
+import { EmptyState } from "../components/ui/EmptyState";
+import { Input, Select } from "../components/ui/Input";
+import { PageHeader } from "../components/ui/PageHeader";
 import { useToast } from "../context/ToastContext";
 
 interface Provider {
@@ -26,6 +32,7 @@ export function RoutingPage() {
   const [pattern, setPattern] = useState("");
   const [primaryId, setPrimaryId] = useState("");
   const [maxRetries, setMaxRetries] = useState(3);
+  const [deleteTarget, setDeleteTarget] = useState<Policy | null>(null);
 
   const load = useCallback(async () => {
     try {
@@ -66,84 +73,107 @@ export function RoutingPage() {
     }
   }
 
-  async function deletePolicy(id: string) {
-    await apiRequest(`/api/admin/routing/${id}`, { method: "DELETE" });
-    pushToast("Policy deleted", "info");
-    load();
+  async function confirmDeletePolicy() {
+    if (!deleteTarget) return;
+    try {
+      await apiRequest(`/api/admin/routing/${deleteTarget.id}`, { method: "DELETE" });
+      pushToast("Policy deleted", "info");
+      setDeleteTarget(null);
+      load();
+    } catch (err: any) {
+      pushToast(err.message || "Failed to delete policy", "error");
+    }
   }
 
   const provMap = Object.fromEntries(providers.map((p) => [p.id, p.name]));
 
   return (
     <div className="space-y-6">
-      <h1 className="text-2xl font-bold">Routing Policies</h1>
+      <PageHeader
+        title="Routing Policies"
+        subtitle="Route model patterns to primary providers with retry budgets."
+      />
 
-      <form
-        onSubmit={handleCreate}
-        className="grid grid-cols-1 gap-3 rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900 md:grid-cols-5"
-      >
-        <input
-          required
-          placeholder="Policy Name"
-          value={name}
-          onChange={(e) => setName(e.target.value)}
-          className="rounded-lg border border-slate-700 bg-transparent px-3 py-2 text-sm"
-        />
-        <input
-          required
-          placeholder="Model Pattern (e.g. gemini-*)"
-          value={pattern}
-          onChange={(e) => setPattern(e.target.value)}
-          className="rounded-lg border border-slate-700 bg-transparent px-3 py-2 text-sm"
-        />
-        <select
-          value={primaryId}
-          onChange={(e) => setPrimaryId(e.target.value)}
-          className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm"
-        >
-          {providers.map((p) => (
-            <option key={p.id} value={p.id}>
-              {p.name}
-            </option>
-          ))}
-        </select>
-        <input
-          type="number"
-          min={0}
-          max={10}
-          value={maxRetries}
-          onChange={(e) => setMaxRetries(Number(e.target.value))}
-          className="rounded-lg border border-slate-700 bg-transparent px-3 py-2 text-sm"
-        />
-        <button
-          type="submit"
-          className="flex items-center justify-center gap-2 rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-500"
-        >
-          <Plus className="h-4 w-4" /> Add Policy
-        </button>
-      </form>
-
-      <div className="space-y-3">
-        {policies.map((p) => (
-          <div
-            key={p.id}
-            className="flex items-center justify-between rounded-xl border border-slate-800 bg-slate-900 p-4 text-sm"
+      <Card className="p-4">
+        <form onSubmit={handleCreate} className="grid grid-cols-1 gap-3 md:grid-cols-5">
+          <Input
+            required
+            placeholder="Policy Name"
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+          />
+          <Input
+            required
+            placeholder="Model Pattern (e.g. gemini-*)"
+            value={pattern}
+            onChange={(e) => setPattern(e.target.value)}
+          />
+          <Select
+            value={primaryId}
+            onChange={(e) => setPrimaryId(e.target.value)}
+            disabled={providers.length === 0}
           >
-            <div>
-              <div className="font-semibold">{p.name}</div>
-              <div className="text-xs text-slate-400">
-                Pattern: <code>{p.model_pattern}</code> → {provMap[p.primary_provider_id] || p.primary_provider_id} · Max retries: {p.max_retries}
-              </div>
-            </div>
-            <button
-              onClick={() => deletePolicy(p.id)}
-              className="rounded border border-rose-800/60 p-1.5 text-rose-400 hover:bg-rose-950/50"
+            {providers.length === 0 && <option value="">No providers available</option>}
+            {providers.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.name}
+              </option>
+            ))}
+          </Select>
+          <Input
+            type="number"
+            min={0}
+            max={10}
+            value={maxRetries}
+            onChange={(e) => setMaxRetries(Number(e.target.value))}
+          />
+          <Button type="submit" disabled={!primaryId || providers.length === 0}>
+            <Plus className="h-4 w-4" /> Add Policy
+          </Button>
+        </form>
+      </Card>
+
+      {policies.length === 0 ? (
+        <EmptyState
+          title="No routing policies"
+          description="Create a pattern policy above to customize provider routing and retry limits."
+        />
+      ) : (
+        <Card className="divide-y divide-[var(--separator)]">
+          {policies.map((p) => (
+            <div
+              key={p.id}
+              className="flex items-center justify-between gap-4 p-4 text-[14px]"
             >
-              <Trash2 className="h-4 w-4" />
-            </button>
-          </div>
-        ))}
-      </div>
+              <div>
+                <div className="font-semibold text-[var(--text)]">{p.name}</div>
+                <div className="mt-0.5 text-[13px] text-[var(--text-secondary)]">
+                  Pattern: <code className="text-[var(--accent)]">{p.model_pattern}</code> →{" "}
+                  {provMap[p.primary_provider_id] || p.primary_provider_id} · Max retries:{" "}
+                  {p.max_retries}
+                </div>
+              </div>
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => setDeleteTarget(p)}
+                className="text-[var(--danger)] hover:bg-rose-500/10"
+                aria-label="Delete policy"
+              >
+                <Trash2 className="h-4 w-4" />
+              </Button>
+            </div>
+          ))}
+        </Card>
+      )}
+
+      <ConfirmDialog
+        open={Boolean(deleteTarget)}
+        title="Delete Routing Policy"
+        description={`Delete routing policy "${deleteTarget?.name}"?`}
+        onConfirm={confirmDeletePolicy}
+        onCancel={() => setDeleteTarget(null)}
+      />
     </div>
   );
 }

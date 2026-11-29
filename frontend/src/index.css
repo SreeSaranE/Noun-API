@@ -1,3 +1,61 @@
 @import "tailwindcss";
 
 @custom-variant dark (&:where(.dark, .dark *));
+
+:root {
+  --bg: #ffffff;
+  --surface: #f4f4f5;
+  --grouped: #f4f4f5;
+  --card: #ffffff;
+  --text: #111113;
+  --text-secondary: #6b6b73;
+  --text-tertiary: #9a9aa2;
+  --separator: #e4e4e7;
+  --accent: #2563eb;
+  --accent-hover: #1d4ed8;
+  --on-accent: #ffffff;
+  --danger: #dc2626;
+  --danger-hover: #b91c1c;
+  --chart-1: #2563eb;
+  --chart-2: #dc2626;
+  --card-shadow: 0 1px 3px rgba(0, 0, 0, 0.06);
+}
+
+.dark {
+  --bg: #0b0c10;
+  --surface: #18181b;
+  --grouped: #0b0c10;
+  --card: #18181b;
+  --text: #f4f4f5;
+  --text-secondary: #a1a1aa;
+  --text-tertiary: #71717a;
+  --separator: #27272a;
+  --accent: #60a5fa;
+  --accent-hover: #3b82f6;
+  --on-accent: #0b0c10;
+  --danger: #f87171;
+  --danger-hover: #ef4444;
+  --chart-1: #60a5fa;
+  --chart-2: #f87171;
+  --card-shadow: none;
+}
+
+@layer base {
+  html {
+    font-family: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    background-color: var(--grouped);
+    color: var(--text);
+  }
+
+  body {
+    background-color: var(--grouped);
+    color: var(--text);
+    font-size: 15px;
+    line-height: 22px;
+  }
+
+  select option {
+    background-color: var(--card);
+    color: var(--text);
+  }
+}

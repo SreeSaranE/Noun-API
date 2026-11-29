@@ -17,7 +17,7 @@ async def test_applications_models_and_routing_crud(client: AsyncClient):
     p_res = await client.post(
         "/api/admin/providers",
         headers=headers,
-        json={"name": "Google AI", "slug": "google", "adapter_type": "gemini"},
+        json={"name": "Google AI", "adapter_type": "gemini"},
     )
     assert p_res.status_code == 201
     provider_id = p_res.json()["id"]
@@ -30,7 +30,7 @@ async def test_applications_models_and_routing_crud(client: AsyncClient):
             "name": "RSS Summarizer",
             "description": "Summarizes feeds",
             "rpm_limit": 30,
-            "allowed_providers": ["google"],
+            "allowed_providers": ["Google AI"],
         },
     )
     assert app_res.status_code == 201
@@ -55,7 +55,6 @@ async def test_applications_models_and_routing_crud(client: AsyncClient):
             "provider_id": provider_id,
             "upstream_name": "gemini-2.5-flash",
             "alias": "fast-model",
-            "display_name": "Gemini 2.5 Flash",
             "supports_multimodal": True,
         },
     )
@@ -93,7 +92,6 @@ async def test_applications_models_and_routing_crud(client: AsyncClient):
             "provider_id": provider_id,
             "upstream_name": "gemini-2.5-pro",
             "alias": "pro-model",
-            "display_name": "Gemini 2.5 Pro",
         },
     )
     assert m2_res.status_code == 201

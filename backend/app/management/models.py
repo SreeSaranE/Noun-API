@@ -16,7 +16,6 @@ class ModelCreateRequest(BaseModel):
     provider_id: str
     upstream_name: str = Field(min_length=1, max_length=160)
     alias: str | None = Field(default=None, max_length=160)
-    display_name: str = Field(min_length=1, max_length=160)
     is_enabled: bool = True
     context_limit: int | None = Field(default=None, ge=1)
     supports_streaming: bool = True
@@ -28,7 +27,6 @@ class ModelCreateRequest(BaseModel):
 class ModelUpdateRequest(BaseModel):
     upstream_name: str | None = Field(default=None, min_length=1, max_length=160)
     alias: str | None = None
-    display_name: str | None = Field(default=None, min_length=1, max_length=160)
     is_enabled: bool | None = None
     context_limit: int | None = Field(default=None, ge=1)
     supports_streaming: bool | None = None
@@ -42,7 +40,6 @@ class ModelResponse(BaseModel):
     provider_id: str
     upstream_name: str
     alias: str | None
-    display_name: str
     is_enabled: bool
     context_limit: int | None
     supports_streaming: bool
@@ -58,7 +55,6 @@ def _to_response(m: Model) -> ModelResponse:
         provider_id=m.provider_id,
         upstream_name=m.upstream_name,
         alias=m.alias,
-        display_name=m.display_name,
         is_enabled=m.is_enabled,
         context_limit=m.context_limit,
         supports_streaming=m.supports_streaming,
@@ -104,7 +100,6 @@ async def create_model(
         provider_id=body.provider_id,
         upstream_name=body.upstream_name,
         alias=body.alias or None,
-        display_name=body.display_name,
         is_enabled=body.is_enabled,
         context_limit=body.context_limit,
         supports_streaming=body.supports_streaming,
@@ -143,8 +138,6 @@ async def update_model(
                     detail=f"Model alias '{new_alias}' already exists",
                 )
         model.alias = new_alias
-    if body.display_name is not None:
-        model.display_name = body.display_name
     if body.is_enabled is not None:
         model.is_enabled = body.is_enabled
     if "context_limit" in body.model_fields_set:

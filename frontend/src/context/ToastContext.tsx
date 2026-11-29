@@ -33,12 +33,12 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
         {toasts.map((t) => (
           <div
             key={t.id}
-            className={`rounded-lg px-4 py-2.5 text-sm font-medium shadow-lg border ${
+            className={`rounded-xl border px-4 py-2.5 text-[13px] font-medium shadow-md ${
               t.type === "success"
-                ? "bg-emerald-950/90 border-emerald-700 text-emerald-200"
+                ? "border-emerald-500/30 bg-[var(--card)] text-emerald-700 dark:text-emerald-300"
                 : t.type === "error"
-                ? "bg-rose-950/90 border-rose-700 text-rose-200"
-                : "bg-slate-800/95 border-slate-700 text-slate-100"
+                ? "border-rose-500/30 bg-[var(--card)] text-rose-700 dark:text-rose-300"
+                : "border-[var(--separator)] bg-[var(--card)] text-[var(--text)]"
             }`}
           >
             {t.message}

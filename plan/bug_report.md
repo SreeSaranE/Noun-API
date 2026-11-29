@@ -117,3 +117,64 @@ All 15 items from the initial 2026-11-28 audit were reviewed:
 - **#14 Race Condition on `/api/admin/auth/setup`**: Fixed (`try/except IntegrityError` returning `403` in `management/auth.py`).
 - **#15 `GeminiAdapter` Remote `image_url` MIME**: Fixed (checks `.png`, `.webp`, `.gif` extensions in `gemini.py`).
 - **#7 (`PATCH` `model_fields_set`), #8 (Model alias collision on `PATCH`), #9 (`test_provider_key` category), #11/#13 (Frontend polish), #12 (Gateway pre-execution logging)**: Mostly resolved (e.g., `_log_gateway_rejection` added in `router.py`, `test_key` returns `ErrorCategory` in `providers/base.py`).
+
+---
+
+## Part 3: Frontend Audit (2026-11-29)
+
+Full review of `frontend/src/` (`api/`, `context/`, `components/`, `pages/`).
+
+### Bugs
+
+#### F1. Expired JWT (`401`) Leaves User Stuck in Authenticated Shell
+- **Severity**: High
+- **Files**: `frontend/src/api/client.ts` (`apiRequest`), `frontend/src/context/AuthContext.tsx`
+- **Issue**: On a `401` response, `apiRequest()` clears `sessionStorage` (`setStoredToken(null)`), but `AuthContext` only reads the token on initial mount (`useEffect(..., [])`). `user` remains non-null in React state, so every subsequent action fails with `401` instead of returning to `LoginPage`.
+- **Fix**: Emit an auth-expired event (or callback) from `apiRequest` on `401` and subscribe in `AuthContext` to set `user = null`.
+
+#### F2. Unhandled Promise Rejections on Model & Routing Mutations
+- **Severity**: Medium
+- **Files**: `frontend/src/pages/ModelsPage.tsx` (`toggleModel`, `deleteModel`), `frontend/src/pages/RoutingPage.tsx` (`deletePolicy`)
+- **Issue**: `apiRequest()` calls in `toggleModel`, `deleteModel`, and `deletePolicy` are not wrapped in `try/catch`, causing unhandled promise rejections and silent failures with no error toast.
+- **Fix**: Wrap each handler in `try/catch` and report `err.message` via `pushToast(..., "error")`.
+
+#### F3. Forms Submit Empty `provider_id` / `primary_provider_id` When No Providers Exist
+- **Severity**: Medium
+- **Files**: `frontend/src/pages/ModelsPage.tsx`, `frontend/src/pages/RoutingPage.tsx`
+- **Issue**: When `providers` is empty, `providerId` / `primaryId` stays `""`. Submitting the form sends an empty string and fails with a `404` from the backend.
+- **Fix**: Disable the submit button (or hide/disable the form with a prompt to create a provider first) when `providers.length === 0`.
+
+#### F4. `ApplicationsPage` Clipboard Error & Non-Dismissible Secret Banner
+- **Severity**: Medium
+- **File**: `frontend/src/pages/ApplicationsPage.tsx`
+- **Issue**: `navigator.clipboard.writeText(newSecretKey)` is not awaited or wrapped in `try/catch`, so it shows `"Copied to clipboard"` even if clipboard access fails. The `newSecretKey` banner also has no close/dismiss button.
+- **Fix**: Use `async/await` + `try/catch` (matching `DocsPage.tsx`) and add a dismiss button on the banner.
+
+#### F5. `LogsPage` Detail Modal Hides Logged Request/Response Payloads
+- **Severity**: Medium
+- **File**: `frontend/src/pages/LogsPage.tsx`
+- **Issue**: `GET /api/admin/logs/{request_id}` returns `request_payload` and `response_payload` when `log_request_content` is enabled in Settings, but `LogDetail` and the modal omit both fields.
+- **Fix**: Render `request_payload` and `response_payload` in formatted `<pre>` blocks inside the log detail modal when non-null.
+
+#### F6. Missing `ConfirmDialog` on Destructive Model & Routing Deletes
+- **Severity**: Low
+- **Files**: `frontend/src/pages/ModelsPage.tsx`, `frontend/src/pages/RoutingPage.tsx`
+- **Issue**: `ProvidersPage` and `ApplicationsPage` require confirmation before deleting, whereas `ModelsPage` and `RoutingPage` delete immediately on a single click.
+- **Fix**: Add `ConfirmDialog` before `deleteModel` and `deletePolicy`.
+
+#### F7. `OverviewPage` Over-Fetches on Timeframe Change & `AnalyticsPage` Swallows Errors
+- **Severity**: Low
+- **Files**: `frontend/src/pages/OverviewPage.tsx`, `frontend/src/pages/AnalyticsPage.tsx`
+- **Issue**:
+  - Changing `days` (`1`/`7`/`30`) in `OverviewPage` re-fetches all 5 endpoints (`/overview`, `/providers`, `/keys`, `/applications`, `/usage`) instead of only `/usage`.
+  - `AnalyticsPage` swallows `/applications` and `/providers` fetch errors (`.catch(() => {})`) and has no loading indicator.
+- **Fix**: Separate `/usage?days=...` into its own `useEffect` in `OverviewPage`, and surface filter fetch errors / loading state in `AnalyticsPage`.
+
+---
+
+### Improvements & Feature Parity Gaps
+
+1. **Modal `Escape` Key Support** (`frontend/src/components/ui/Modal.tsx`): Add a `keydown` listener for `Escape` when `open` is true.
+2. **Provider Management Parity** (`frontend/src/pages/ProvidersPage.tsx`): Add UI to edit `key_selection_strategy`, `base_url`, `is_enabled`, and `reset_health` (`PATCH /api/admin/providers/{id}`), plus `manual_quota_limit` and `priority` on upstream keys (`PATCH /api/admin/keys/{id}`).
+3. **Routing Policy Parity** (`frontend/src/pages/RoutingPage.tsx`): Add inputs for `fallback_provider_ids`, `strategy_override`, and `timeout_seconds` supported by `POST /api/admin/routing`.
+4. **In-Flight Request Guard / Double-Submit Prevention**: `LoginPage` disables submit while `submitting`, whereas create forms on `ProvidersPage`, `ModelsPage`, `ApplicationsPage`, `RoutingPage`, and `SettingsPage` lack `submitting` state.

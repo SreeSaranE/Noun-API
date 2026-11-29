@@ -7,7 +7,7 @@ from typing import Any
 
 import httpx
 from anyio import CancelScope
-from fastapi import HTTPException, status
+from fastapi import BackgroundTasks, HTTPException, status
 from sqlalchemy import update
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
@@ -22,6 +22,7 @@ from app.db.models import (
     RequestAttempt,
     RequestLog,
 )
+from app.gateway.auth import touch_app_and_key_if_due
 from app.gateway.cache import provider_keys_cache
 from app.gateway.http_client import get_shared_http_client
 from app.gateway.key_selector import get_eligible_keys_cached, select_key
@@ -77,21 +78,26 @@ def _is_circuit_open(provider: Provider) -> bool:
 
 def _apply_key_failure(
     key: ProviderKey, err: ProviderError, default_cooldown_seconds: int = 60
-) -> None:
+) -> tuple[int, int]:
     now = utc_now()
     key.failed_requests += 1
     key.last_failure_at = now
+    rate_limit_delta = 0
 
     if err.category == "rate_limited":
         cooldown = err.retry_after_seconds or default_cooldown_seconds
         key.status = "rate_limited"
         key.cooldown_until = now + timedelta(seconds=cooldown)
         key.rate_limit_events += 1
+        rate_limit_delta = 1
     elif err.category == "quota_exhausted":
         key.status = "quota_exhausted"
         key.rate_limit_events += 1
+        rate_limit_delta = 1
     elif err.category == "invalid_key":
         key.status = "invalid"
+
+    return 1, rate_limit_delta
 
 
 def _apply_provider_failure(provider: Provider, err: ProviderError) -> None:
@@ -127,23 +133,71 @@ async def _persist_provider_state(db: AsyncSession, provider: Provider) -> None:
     )
 
 
-async def _persist_key_state(db: AsyncSession, key: ProviderKey) -> None:
-    await db.execute(
-        update(ProviderKey)
-        .where(ProviderKey.id == key.id)
-        .values(
-            status=key.status,
-            cooldown_until=key.cooldown_until,
-            total_requests=key.total_requests,
-            successful_requests=key.successful_requests,
-            failed_requests=key.failed_requests,
-            rate_limit_events=key.rate_limit_events,
-            estimated_tokens=key.estimated_tokens,
-            last_used_at=key.last_used_at,
-            last_success_at=key.last_success_at,
-            last_failure_at=key.last_failure_at,
-        )
-    )
+async def _persist_key_state(
+    db: AsyncSession,
+    key: ProviderKey,
+    *,
+    total_delta: int = 0,
+    success_delta: int = 0,
+    failure_delta: int = 0,
+    rate_limit_delta: int = 0,
+    tokens_delta: int = 0,
+    update_status: bool = True,
+) -> None:
+    values: dict[str, Any] = {}
+    if update_status:
+        values["status"] = key.status
+        values["cooldown_until"] = key.cooldown_until
+    if key.last_used_at is not None and total_delta:
+        values["last_used_at"] = key.last_used_at
+    if success_delta and key.last_success_at is not None:
+        values["last_success_at"] = key.last_success_at
+    if failure_delta and key.last_failure_at is not None:
+        values["last_failure_at"] = key.last_failure_at
+    if total_delta:
+        values["total_requests"] = ProviderKey.total_requests + total_delta
+    if success_delta:
+        values["successful_requests"] = ProviderKey.successful_requests + success_delta
+    if failure_delta:
+        values["failed_requests"] = ProviderKey.failed_requests + failure_delta
+    if rate_limit_delta:
+        values["rate_limit_events"] = ProviderKey.rate_limit_events + rate_limit_delta
+    if tokens_delta:
+        values["estimated_tokens"] = ProviderKey.estimated_tokens + tokens_delta
+
+    if not values:
+        return
+    await db.execute(update(ProviderKey).where(ProviderKey.id == key.id).values(**values))
+
+
+async def _persist_non_stream_success(
+    async_bind: AsyncEngine,
+    provider: Provider,
+    key: ProviderKey,
+    tokens_delta: int,
+    req_log_data: dict[str, Any],
+    attempt_snapshots: list[dict[str, Any]],
+    app_id: str,
+    app_key_id: str | None,
+) -> None:
+    """Persist non-streaming success state and logs in a background task after response."""
+    try:
+        async with AsyncSession(bind=async_bind, expire_on_commit=False) as log_db:
+            await _persist_provider_state(log_db, provider)
+            await _persist_key_state(
+                log_db,
+                key,
+                total_delta=1,
+                success_delta=1,
+                tokens_delta=tokens_delta,
+            )
+            log_db.add(RequestLog(**req_log_data))
+            await log_db.flush()
+            log_db.add_all([RequestAttempt(**snap) for snap in attempt_snapshots])
+            await touch_app_and_key_if_due(log_db, app_id, app_key_id)
+            await log_db.commit()
+    except Exception:
+        logger.exception("Failed to persist non-streaming request log %s", req_log_data.get("id"))
 
 
 async def execute_chat_completion(
@@ -152,6 +206,7 @@ async def execute_chat_completion(
     model_requested: str,
     payload: dict[str, Any],
     db: AsyncSession,
+    background_tasks: BackgroundTasks | None = None,
 ) -> dict[str, Any]:
     """Execute a non-streaming chat completion with key rotation and automatic failover."""
     started = time.perf_counter()
@@ -219,8 +274,6 @@ async def execute_chat_completion(
                 total_ms = int((time.perf_counter() - started) * 1000)
 
                 _apply_success(provider, key, result.usage)
-                await _persist_provider_state(db, provider)
-                await _persist_key_state(db, key)
                 increment_daily_quota_cache(app.id, result.usage.total_tokens)
                 attempts.append(
                     RequestAttempt(
@@ -232,40 +285,86 @@ async def execute_chat_completion(
                         latency_ms=attempt_ms,
                     )
                 )
-                req_log = RequestLog(
-                    id=request_id,
-                    application_id=app.id,
-                    provider_id=provider.id,
-                    provider_key_id=key.id,
-                    model_requested=model_requested,
-                    model_resolved=target_model,
-                    status="success",
-                    http_status=200,
-                    latency_ms=total_ms,
-                    input_tokens=result.usage.input_tokens,
-                    output_tokens=result.usage.output_tokens,
-                    total_tokens=result.usage.total_tokens,
-                    estimated_cost=_compute_cost(target_model_record, result.usage),
-                    retry_count=attempt_num - 1,
-                    failover_occurred=attempt_num > 1,
-                    is_streaming=False,
-                    request_payload=payload if log_content else None,
-                    response_payload=result.raw_response if log_content else None,
-                    completed_at=utc_now(),
+                req_log_data = {
+                    "id": request_id,
+                    "application_id": app.id,
+                    "provider_id": provider.id,
+                    "provider_key_id": key.id,
+                    "model_requested": model_requested,
+                    "model_resolved": target_model,
+                    "status": "success",
+                    "http_status": 200,
+                    "latency_ms": total_ms,
+                    "input_tokens": result.usage.input_tokens,
+                    "output_tokens": result.usage.output_tokens,
+                    "total_tokens": result.usage.total_tokens,
+                    "estimated_cost": _compute_cost(target_model_record, result.usage),
+                    "retry_count": attempt_num - 1,
+                    "failover_occurred": attempt_num > 1,
+                    "is_streaming": False,
+                    "request_payload": payload if log_content else None,
+                    "response_payload": result.raw_response if log_content else None,
+                    "completed_at": utc_now(),
+                }
+                if background_tasks is not None and last_error is None:
+                    attempt_snapshots = [
+                        {
+                            "request_id": a.request_id,
+                            "attempt_number": a.attempt_number,
+                            "provider_id": a.provider_id,
+                            "provider_key_id": a.provider_key_id,
+                            "http_status": a.http_status,
+                            "error_type": a.error_type,
+                            "error_detail": a.error_detail,
+                            "latency_ms": a.latency_ms,
+                        }
+                        for a in attempts
+                    ]
+                    background_tasks.add_task(
+                        _persist_non_stream_success,
+                        AsyncEngine(db.get_bind()),
+                        provider,
+                        key,
+                        result.usage.total_tokens,
+                        req_log_data,
+                        attempt_snapshots,
+                        app.id,
+                        getattr(app, "_authenticated_key_id", None),
+                    )
+                    return result.raw_response
+
+                await _persist_provider_state(db, provider)
+                await _persist_key_state(
+                    db,
+                    key,
+                    total_delta=1,
+                    success_delta=1,
+                    tokens_delta=result.usage.total_tokens,
                 )
-                db.add(req_log)
+                db.add(RequestLog(**req_log_data))
                 await db.flush()
                 db.add_all(attempts)
+                await touch_app_and_key_if_due(
+                    db, app.id, getattr(app, "_authenticated_key_id", None)
+                )
                 await db.commit()
                 return result.raw_response
 
             except ProviderError as err:
                 attempt_ms = int((time.perf_counter() - attempt_start) * 1000)
                 last_error = err
-                _apply_key_failure(key, err, gw_settings.default_cooldown_seconds)
+                fail_delta, rl_delta = _apply_key_failure(
+                    key, err, gw_settings.default_cooldown_seconds
+                )
                 _apply_provider_failure(provider, err)
                 await _persist_provider_state(db, provider)
-                await _persist_key_state(db, key)
+                await _persist_key_state(
+                    db,
+                    key,
+                    total_delta=1,
+                    failure_delta=fail_delta,
+                    rate_limit_delta=rl_delta,
+                )
                 provider_keys_cache.delete(provider.id)
                 attempts.append(
                     RequestAttempt(
@@ -295,7 +394,7 @@ async def execute_chat_completion(
                 last_error = err
                 _apply_provider_failure(provider, err)
                 await _persist_provider_state(db, provider)
-                await _persist_key_state(db, key)
+                await _persist_key_state(db, key, total_delta=1, update_status=False)
                 attempts.append(
                     RequestAttempt(
                         request_id=request_id,
@@ -319,7 +418,7 @@ async def execute_chat_completion(
     final_msg = (
         last_error.message
         if last_error
-        else f"No eligible API keys available for provider '{route.provider.slug}'"
+        else f"No eligible API keys available for provider '{route.provider.name}'"
     )
 
     req_err_log = RequestLog(
@@ -343,6 +442,7 @@ async def execute_chat_completion(
     db.add(req_err_log)
     await db.flush()
     db.add_all(attempts)
+    await touch_app_and_key_if_due(db, app.id, getattr(app, "_authenticated_key_id", None))
     await db.commit()
 
     raise HTTPException(
@@ -432,10 +532,18 @@ async def prepare_stream_and_execute(
 
             except ProviderError as err:
                 last_error = err
-                _apply_key_failure(key, err, gw_settings.default_cooldown_seconds)
+                fail_delta, rl_delta = _apply_key_failure(
+                    key, err, gw_settings.default_cooldown_seconds
+                )
                 _apply_provider_failure(provider, err)
                 await _persist_provider_state(db, provider)
-                await _persist_key_state(db, key)
+                await _persist_key_state(
+                    db,
+                    key,
+                    total_delta=1,
+                    failure_delta=fail_delta,
+                    rate_limit_delta=rl_delta,
+                )
                 provider_keys_cache.delete(provider.id)
                 attempts.append(
                     RequestAttempt(
@@ -461,7 +569,7 @@ async def prepare_stream_and_execute(
                 last_error = err
                 _apply_provider_failure(provider, err)
                 await _persist_provider_state(db, provider)
-                await _persist_key_state(db, key)
+                await _persist_key_state(db, key, total_delta=1, update_status=False)
                 attempts.append(
                     RequestAttempt(
                         request_id=request_id,
@@ -486,7 +594,7 @@ async def prepare_stream_and_execute(
         final_msg = (
             last_error.message
             if last_error
-            else f"No eligible API keys available for provider '{route.provider.slug}'"
+            else f"No eligible API keys available for provider '{route.provider.name}'"
         )
         db.add(
             RequestLog(
@@ -508,6 +616,7 @@ async def prepare_stream_and_execute(
             )
         )
         db.add_all(attempts)
+        await touch_app_and_key_if_due(db, app.id, getattr(app, "_authenticated_key_id", None))
         await db.commit()
         raise HTTPException(
             status_code=final_status,
@@ -517,6 +626,7 @@ async def prepare_stream_and_execute(
     # Snapshot scalar values before request-scoped `db` closes when StreamingResponse returns
     async_bind = AsyncEngine(db.get_bind())
     app_id = app.id
+    app_key_id = getattr(app, "_authenticated_key_id", None)
     selected_provider_id = selected_provider.id
     selected_key_id = selected_key.id
     upstream_model = route.upstream_model
@@ -567,7 +677,22 @@ async def prepare_stream_and_execute(
                         if stream_status == "success":
                             _apply_success(selected_provider, selected_key, latest_usage)
                             await _persist_provider_state(log_db, selected_provider)
-                            await _persist_key_state(log_db, selected_key)
+                            await _persist_key_state(
+                                log_db,
+                                selected_key,
+                                total_delta=1,
+                                success_delta=1,
+                                tokens_delta=latest_usage.total_tokens,
+                            )
+                        else:
+                            selected_key.last_failure_at = utc_now()
+                            await _persist_key_state(
+                                log_db,
+                                selected_key,
+                                total_delta=1,
+                                failure_delta=1,
+                                update_status=False,
+                            )
 
                         req_log = RequestLog(
                             id=request_id,
@@ -596,6 +721,7 @@ async def prepare_stream_and_execute(
                         log_db.add(req_log)
                         await log_db.flush()
                         log_db.add_all([RequestAttempt(**snap) for snap in attempt_snapshots])
+                        await touch_app_and_key_if_due(log_db, app_id, app_key_id)
                         await log_db.commit()
                 except Exception:
                     logger.exception("Failed to persist streaming request log %s", request_id)

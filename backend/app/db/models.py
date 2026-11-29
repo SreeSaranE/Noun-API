@@ -35,8 +35,7 @@ class Provider(Base):
     __tablename__ = "providers"
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid_str)
-    name: Mapped[str] = mapped_column(String(100), nullable=False)
-    slug: Mapped[str] = mapped_column(String(64), unique=True, index=True, nullable=False)
+    name: Mapped[str] = mapped_column(String(100), unique=True, index=True, nullable=False)
     adapter_type: Mapped[str] = mapped_column(String(32), nullable=False)  # gemini | nvidia_nim
     base_url: Mapped[str] = mapped_column(String(512), nullable=False)
     key_selection_strategy: Mapped[str] = mapped_column(
@@ -130,9 +129,8 @@ class Model(Base):
     provider_id: Mapped[str] = mapped_column(
         String(36), ForeignKey("providers.id", ondelete="CASCADE"), nullable=False, index=True
     )
-    upstream_name: Mapped[str] = mapped_column(String(160), nullable=False)
+    upstream_name: Mapped[str] = mapped_column(String(160), index=True, nullable=False)
     alias: Mapped[str | None] = mapped_column(String(160), unique=True, index=True, nullable=True)
-    display_name: Mapped[str] = mapped_column(String(160), nullable=False)
     is_enabled: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     context_limit: Mapped[int | None] = mapped_column(Integer, nullable=True)
     supports_streaming: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)

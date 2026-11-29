@@ -42,8 +42,10 @@ def is_cache_hit(value: Any) -> bool:
 auth_cache: TTLCache[Any] = TTLCache(default_ttl=30.0)
 settings_cache: TTLCache[Any] = TTLCache(default_ttl=30.0)
 route_cache: TTLCache[Any] = TTLCache(default_ttl=30.0)
+models_cache: TTLCache[list[dict[str, Any]]] = TTLCache(default_ttl=30.0)
 provider_keys_cache: TTLCache[list[Any]] = TTLCache(default_ttl=15.0)
 daily_quota_cache: TTLCache[tuple[int, int]] = TTLCache(default_ttl=60.0)
+app_touch_cache: TTLCache[bool] = TTLCache(default_ttl=60.0)
 
 
 def clear_all_gateway_caches() -> None:
@@ -51,5 +53,7 @@ def clear_all_gateway_caches() -> None:
     auth_cache.clear()
     settings_cache.clear()
     route_cache.clear()
+    models_cache.clear()
     provider_keys_cache.clear()
     daily_quota_cache.clear()
+    app_touch_cache.clear()

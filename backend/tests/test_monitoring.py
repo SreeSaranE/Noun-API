@@ -104,3 +104,92 @@ async def test_gateway_applies_db_settings(client: AsyncClient, db_session: Asyn
     assert len(route.calls) == 1
     await db_session.refresh(keys[0])
     assert keys[0].cooldown_until is not None
+
+
+async def test_b1_b2_b3_atomic_counters_timestamps_and_hourly_analytics(
+    client: AsyncClient, db_session: AsyncSession
+):
+    from sqlalchemy import select, update
+
+    from app.db.models import Application, ApplicationKey, ProviderKey
+
+    headers = await _admin_headers(client)
+    raw_key, _, keys, app = await _seed_gateway_data(db_session)
+
+    # First request primes caches and touches timestamps
+    with respx.mock(assert_all_called=True) as mock:
+        mock.post("https://integrate.api.nvidia.com/v1/chat/completions").mock(
+            return_value=httpx.Response(
+                200,
+                json={
+                    "id": "chatcmpl-1",
+                    "object": "chat.completion",
+                    "choices": [{"index": 0, "message": {"role": "assistant", "content": "ok"}}],
+                    "usage": {"prompt_tokens": 10, "completion_tokens": 5, "total_tokens": 15},
+                },
+            )
+        )
+        res1 = await client.post(
+            "/v1/chat/completions",
+            headers={"Authorization": f"Bearer {raw_key}"},
+            json={"model": "fast-llama", "messages": [{"role": "user", "content": "one"}]},
+        )
+        assert res1.status_code == 200
+
+    # B2: Application.last_request_at and ApplicationKey.last_used_at should be populated
+    refreshed_app = (
+        await db_session.execute(select(Application).where(Application.id == app.id))
+    ).scalar_one()
+    refreshed_app_key = (
+        await db_session.execute(
+            select(ApplicationKey).where(ApplicationKey.application_id == app.id)
+        )
+    ).scalar_one()
+    assert refreshed_app.last_request_at is not None
+    assert refreshed_app_key.last_used_at is not None
+
+    # B1: Simulate concurrent DB increment while provider_keys_cache still holds stale snapshot
+    await db_session.execute(
+        update(ProviderKey)
+        .where(ProviderKey.id == keys[0].id)
+        .values(
+            total_requests=ProviderKey.total_requests + 10,
+            successful_requests=ProviderKey.successful_requests + 10,
+            estimated_tokens=ProviderKey.estimated_tokens + 500,
+        )
+    )
+    await db_session.commit()
+
+    with respx.mock(assert_all_called=True) as mock:
+        mock.post("https://integrate.api.nvidia.com/v1/chat/completions").mock(
+            return_value=httpx.Response(
+                200,
+                json={
+                    "id": "chatcmpl-2",
+                    "object": "chat.completion",
+                    "choices": [{"index": 0, "message": {"role": "assistant", "content": "ok"}}],
+                    "usage": {"prompt_tokens": 20, "completion_tokens": 5, "total_tokens": 25},
+                },
+            )
+        )
+        res2 = await client.post(
+            "/v1/chat/completions",
+            headers={"Authorization": f"Bearer {raw_key}"},
+            json={"model": "fast-llama", "messages": [{"role": "user", "content": "two"}]},
+        )
+        assert res2.status_code == 200
+
+    # Atomic increment must preserve +10 / +500 from concurrent writer (1+10+1=12, 15+500+25=540)
+    await db_session.refresh(keys[0])
+    assert keys[0].total_requests >= 12
+    assert keys[0].successful_requests >= 12
+    assert keys[0].estimated_tokens >= 540
+
+    # B3: Hourly analytics (days=1) via SQL GROUP BY
+    usage_1d = await client.get("/api/admin/analytics/usage?days=1", headers=headers)
+    assert usage_1d.status_code == 200
+    data = usage_1d.json()
+    assert len(data["timeseries"]) == 1
+    assert data["timeseries"][0]["requests"] == 2
+    assert data["timeseries"][0]["tokens"] == 40
+    assert data["by_model"][0]["requests"] == 2

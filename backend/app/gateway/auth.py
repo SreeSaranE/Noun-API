@@ -1,19 +1,20 @@
 from fastapi import Depends, HTTPException, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.crypto import hash_client_api_key
+from app.db.base import utc_now
 from app.db.models import Application, ApplicationKey
 from app.db.session import get_db
-from app.gateway.cache import auth_cache, is_cache_hit
+from app.gateway.cache import app_touch_cache, auth_cache, is_cache_hit
 
 _gateway_bearer = HTTPBearer(auto_error=False)
 
 
-def _snapshot_application(app: Application) -> Application:
+def _snapshot_application(app: Application, app_key_id: str) -> Application:
     """Create a detached Application snapshot with scalar fields for safe cross-request caching."""
-    return Application(
+    snapshot = Application(
         id=app.id,
         name=app.name,
         description=app.description,
@@ -25,6 +26,28 @@ def _snapshot_application(app: Application) -> Application:
         allowed_providers=list(app.allowed_providers) if app.allowed_providers else None,
         allowed_models=list(app.allowed_models) if app.allowed_models else None,
     )
+    snapshot._authenticated_key_id = app_key_id
+    return snapshot
+
+
+async def touch_app_and_key_if_due(
+    db: AsyncSession, app_id: str, app_key_id: str | None
+) -> None:
+    """Throttled update of Application.last_request_at and ApplicationKey.last_used_at (<= 1/min)."""
+    cache_key = f"{app_id}:{app_key_id or ''}"
+    if is_cache_hit(app_touch_cache.get(cache_key)):
+        return
+    app_touch_cache.set(cache_key, True)
+    now = utc_now()
+    await db.execute(
+        update(Application).where(Application.id == app_id).values(last_request_at=now)
+    )
+    if app_key_id:
+        await db.execute(
+            update(ApplicationKey)
+            .where(ApplicationKey.id == app_key_id)
+            .values(last_used_at=now)
+        )
 
 
 async def authenticate_application(
@@ -80,6 +103,6 @@ async def authenticate_application(
             detail={"error": {"message": "Application is disabled", "type": "permission_error"}},
         )
 
-    snapshot = _snapshot_application(application)
+    snapshot = _snapshot_application(application, app_key.id)
     auth_cache.set(key_hash, snapshot)
     return snapshot
