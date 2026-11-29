@@ -7,7 +7,6 @@ import { useToast } from "../context/ToastContext";
 interface Provider {
   id: string;
   name: string;
-  slug: string;
 }
 
 interface ModelItem {
@@ -15,7 +14,6 @@ interface ModelItem {
   provider_id: string;
   upstream_name: string;
   alias: string | null;
-  display_name: string;
   is_enabled: boolean;
   supports_streaming: boolean;
   supports_multimodal: boolean;
@@ -28,7 +26,6 @@ export function ModelsPage() {
   const [providerId, setProviderId] = useState("");
   const [upstreamName, setUpstreamName] = useState("");
   const [alias, setAlias] = useState("");
-  const [displayName, setDisplayName] = useState("");
 
   const load = useCallback(async () => {
     try {
@@ -57,12 +54,10 @@ export function ModelsPage() {
           provider_id: providerId,
           upstream_name: upstreamName,
           alias: alias || null,
-          display_name: displayName || upstreamName,
         }),
       });
       setUpstreamName("");
       setAlias("");
-      setDisplayName("");
       pushToast("Model added", "success");
       load();
     } catch (err: any) {
@@ -92,7 +87,7 @@ export function ModelsPage() {
 
       <form
         onSubmit={handleCreate}
-        className="grid grid-cols-1 gap-3 rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900 md:grid-cols-5"
+        className="grid grid-cols-1 gap-3 rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900 md:grid-cols-4"
       >
         <select
           value={providerId}
@@ -113,15 +108,9 @@ export function ModelsPage() {
           className="rounded-lg border border-slate-300 bg-transparent px-3 py-2 text-sm dark:border-slate-700"
         />
         <input
-          placeholder="Alias (e.g. fast-model)"
+          placeholder="Alias / Display Name (e.g. fast-model)"
           value={alias}
           onChange={(e) => setAlias(e.target.value)}
-          className="rounded-lg border border-slate-300 bg-transparent px-3 py-2 text-sm dark:border-slate-700"
-        />
-        <input
-          placeholder="Display Name"
-          value={displayName}
-          onChange={(e) => setDisplayName(e.target.value)}
           className="rounded-lg border border-slate-300 bg-transparent px-3 py-2 text-sm dark:border-slate-700"
         />
         <button
@@ -136,10 +125,9 @@ export function ModelsPage() {
         <table className="w-full text-left text-sm">
           <thead className="border-b border-slate-800 text-xs text-slate-400">
             <tr>
-              <th className="p-3">Display Name</th>
+              <th className="p-3">Alias</th>
               <th className="p-3">Provider</th>
               <th className="p-3">Upstream</th>
-              <th className="p-3">Alias</th>
               <th className="p-3">Status</th>
               <th className="p-3 text-right">Actions</th>
             </tr>
@@ -147,10 +135,15 @@ export function ModelsPage() {
           <tbody className="divide-y divide-slate-800/60">
             {models.map((m) => (
               <tr key={m.id}>
-                <td className="p-3 font-medium">{m.display_name}</td>
+                <td className="p-3 font-medium">
+                  {m.alias ? (
+                    <span className="font-mono text-xs text-indigo-400">{m.alias}</span>
+                  ) : (
+                    m.upstream_name
+                  )}
+                </td>
                 <td className="p-3 text-slate-400">{provMap[m.provider_id] || m.provider_id}</td>
                 <td className="p-3 font-mono text-xs">{m.upstream_name}</td>
-                <td className="p-3 font-mono text-xs text-indigo-400">{m.alias || "—"}</td>
                 <td className="p-3">
                   <StatusBadge status={m.is_enabled ? "enabled" : "disabled"} />
                 </td>

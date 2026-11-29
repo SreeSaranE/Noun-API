@@ -69,7 +69,7 @@ async def list_available_models(
                 Model.supports_streaming,
                 Model.supports_multimodal,
                 Provider.id.label("provider_id"),
-                Provider.slug.label("provider_slug"),
+                Provider.name.label("provider_name"),
             )
             .join(Provider, Model.provider_id == Provider.id)
             .where(Model.is_enabled.is_(True), Provider.is_enabled.is_(True))
@@ -83,7 +83,7 @@ async def list_available_models(
                 "supports_streaming": r.supports_streaming,
                 "supports_multimodal": r.supports_multimodal,
                 "provider_id": r.provider_id,
-                "provider_slug": r.provider_slug,
+                "provider_name": r.provider_name,
             }
             for r in rows
         ]
@@ -93,10 +93,10 @@ async def list_available_models(
     for entry in entries:
         if app.allowed_providers and (
             entry["provider_id"] not in app.allowed_providers
-            and entry["provider_slug"] not in app.allowed_providers
+            and entry["provider_name"] not in app.allowed_providers
         ):
             continue
-        model_id = entry["alias"] or f"{entry['provider_slug']}/{entry['upstream_name']}"
+        model_id = entry["alias"] or f"{entry['provider_name']}/{entry['upstream_name']}"
         if app.allowed_models and (
             model_id not in app.allowed_models
             and entry["upstream_name"] not in app.allowed_models
@@ -106,7 +106,7 @@ async def list_available_models(
             {
                 "id": model_id,
                 "object": "model",
-                "owned_by": entry["provider_slug"],
+                "owned_by": entry["provider_name"],
                 "context_limit": entry["context_limit"],
                 "supports_streaming": entry["supports_streaming"],
                 "supports_multimodal": entry["supports_multimodal"],

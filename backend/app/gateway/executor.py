@@ -418,7 +418,7 @@ async def execute_chat_completion(
     final_msg = (
         last_error.message
         if last_error
-        else f"No eligible API keys available for provider '{route.provider.slug}'"
+        else f"No eligible API keys available for provider '{route.provider.name}'"
     )
 
     req_err_log = RequestLog(
@@ -594,7 +594,7 @@ async def prepare_stream_and_execute(
         final_msg = (
             last_error.message
             if last_error
-            else f"No eligible API keys available for provider '{route.provider.slug}'"
+            else f"No eligible API keys available for provider '{route.provider.name}'"
         )
         db.add(
             RequestLog(

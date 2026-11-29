@@ -8,7 +8,6 @@ import { useToast } from "../context/ToastContext";
 interface Provider {
   id: string;
   name: string;
-  slug: string;
   adapter_type: string;
   base_url: string;
   key_selection_strategy: string;
@@ -35,7 +34,6 @@ export function ProvidersPage() {
   const [providers, setProviders] = useState<Provider[]>([]);
   const [keys, setKeys] = useState<ProviderKey[]>([]);
   const [pName, setPName] = useState("");
-  const [pSlug, setPSlug] = useState("");
   const [pAdapter, setPAdapter] = useState<"gemini" | "nvidia_nim">("gemini");
   const [kProviderId, setKProviderId] = useState("");
   const [kLabel, setKLabel] = useState("");
@@ -67,10 +65,9 @@ export function ProvidersPage() {
     try {
       await apiRequest("/api/admin/providers", {
         method: "POST",
-        body: JSON.stringify({ name: pName, slug: pSlug, adapter_type: pAdapter }),
+        body: JSON.stringify({ name: pName, adapter_type: pAdapter }),
       });
       setPName("");
-      setPSlug("");
       pushToast("Provider added", "success");
       loadData();
     } catch (err: any) {
@@ -136,22 +133,13 @@ export function ProvidersPage() {
 
       <form
         onSubmit={createProvider}
-        className="grid grid-cols-1 gap-3 rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900 md:grid-cols-4"
+        className="grid grid-cols-1 gap-3 rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900 md:grid-cols-3"
       >
         <input
           required
           placeholder="Provider Name (e.g. Google AI)"
           value={pName}
           onChange={(e) => setPName(e.target.value)}
-          className="rounded-lg border border-slate-300 bg-transparent px-3 py-2 text-sm dark:border-slate-700"
-        />
-        <input
-          required
-          pattern="[a-z0-9-]+"
-          title="Lowercase letters, numbers, and hyphens only (e.g. google-ai)"
-          placeholder="Slug (e.g. google)"
-          value={pSlug}
-          onChange={(e) => setPSlug(e.target.value.toLowerCase().replace(/\s+/g, "-"))}
           className="rounded-lg border border-slate-300 bg-transparent px-3 py-2 text-sm dark:border-slate-700"
         />
         <select
@@ -182,7 +170,7 @@ export function ProvidersPage() {
           >
             {providers.map((p) => (
               <option key={p.id} value={p.id}>
-                {p.name} ({p.slug})
+                {p.name}
               </option>
             ))}
           </select>
@@ -221,7 +209,6 @@ export function ProvidersPage() {
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-3">
                   <h3 className="text-lg font-semibold">{provider.name}</h3>
-                  <code className="rounded bg-slate-800 px-2 py-0.5 text-xs">{provider.slug}</code>
                   <StatusBadge status={provider.health_status} />
                 </div>
                 <span className="text-xs text-slate-400">

@@ -25,7 +25,6 @@ async def _seed_gateway_data(
 ) -> tuple[str, Provider, list[ProviderKey], Application]:
     provider = Provider(
         name="NVIDIA NIM",
-        slug="nvidia",
         adapter_type="nvidia_nim",
         base_url="https://integrate.api.nvidia.com/v1",
         key_selection_strategy="round_robin",
@@ -64,7 +63,6 @@ async def _seed_gateway_data(
         provider_id=provider.id,
         upstream_name="meta/llama-3.1-8b-instruct",
         alias="fast-llama",
-        display_name="Llama 3.1 8B",
         is_enabled=True,
         input_cost_per_1m=0.5,
         output_cost_per_1m=1.0,
@@ -296,7 +294,6 @@ async def test_gateway_duplicate_upstream_model_name_resolves_without_500(
     raw_key, _, _, _ = await _seed_gateway_data(db_session)
     p2 = Provider(
         name="NVIDIA NIM 2",
-        slug="nvidia-2",
         adapter_type="nvidia_nim",
         base_url="https://integrate.api.nvidia.com/v1",
         is_enabled=True,
@@ -307,7 +304,6 @@ async def test_gateway_duplicate_upstream_model_name_resolves_without_500(
         Model(
             provider_id=p2.id,
             upstream_name="meta/llama-3.1-8b-instruct",
-            display_name="Duplicate Upstream",
             is_enabled=True,
         )
     )

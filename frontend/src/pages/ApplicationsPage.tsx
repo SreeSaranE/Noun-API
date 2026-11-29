@@ -372,7 +372,7 @@ export function ApplicationsPage() {
               </label>
             </div>
             <label className="block space-y-1 text-xs">
-              <span>Allowed Providers (comma-separated slugs, empty = all)</span>
+              <span>Allowed Providers (comma-separated names, empty = all)</span>
               <input
                 placeholder="google, nvidia"
                 value={editProviders}

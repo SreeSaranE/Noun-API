@@ -34,7 +34,6 @@ def _snapshot_provider(p: Provider) -> Provider:
     return Provider(
         id=p.id,
         name=p.name,
-        slug=p.slug,
         adapter_type=p.adapter_type,
         base_url=p.base_url,
         is_enabled=p.is_enabled,
@@ -71,13 +70,13 @@ def _check_app_permissions(
     if (
         app.allowed_providers
         and provider.id not in app.allowed_providers
-        and provider.slug not in app.allowed_providers
+        and provider.name not in app.allowed_providers
     ):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail={
                 "error": {
-                    "message": f"Application is not allowed to use provider '{provider.slug}'",
+                    "message": f"Application is not allowed to use provider '{provider.name}'",
                     "type": "permission_error",
                 }
             },
@@ -129,10 +128,10 @@ async def resolve_route(
         provider = await db.get(Provider, model_record.provider_id)
         upstream_model = model_record.upstream_name
 
-    # 2. Check provider_slug/model_name format
+    # 2. Check provider_name/model_name format
     if provider is None and "/" in model_requested:
-        slug, candidate_model = model_requested.split("/", 1)
-        p_res = await db.execute(select(Provider).where(Provider.slug == slug))
+        provider_name, candidate_model = model_requested.split("/", 1)
+        p_res = await db.execute(select(Provider).where(Provider.name == provider_name))
         matched_provider = p_res.scalar_one_or_none()
         if matched_provider is not None:
             provider = matched_provider
@@ -200,7 +199,7 @@ async def resolve_route(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail={
                 "error": {
-                    "message": f"Provider '{provider.slug}' is disabled",
+                    "message": f"Provider '{provider.name}' is disabled",
                     "type": "service_unavailable",
                 }
             },

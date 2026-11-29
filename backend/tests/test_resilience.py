@@ -17,7 +17,6 @@ from tests.test_gateway import _seed_gateway_data
 async def test_key_selection_strategies(db_session: AsyncSession):
     provider = Provider(
         name="Test",
-        slug="test-strat",
         adapter_type="nvidia_nim",
         base_url="https://integrate.api.nvidia.com/v1",
     )
@@ -75,7 +74,6 @@ async def test_provider_outage_fallback_and_key_preservation(
     # Add fallback Gemini provider
     fallback = Provider(
         name="Google AI",
-        slug="google-fb",
         adapter_type="gemini",
         base_url="https://generativelanguage.googleapis.com/v1beta",
         is_enabled=True,
