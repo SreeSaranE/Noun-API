@@ -1,7 +1,7 @@
 import logging
 from contextlib import asynccontextmanager
 
-from fastapi import Depends, FastAPI, HTTPException, status
+from fastapi import Depends, FastAPI, HTTPException, Request, status
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -9,6 +9,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.config import get_settings
 from app.core.logging import configure_logging
 from app.db.session import engine, get_db
+from app.gateway.cache import clear_all_gateway_caches
+from app.gateway.http_client import close_shared_http_client
 from app.gateway.router import router as gateway_router
 from app.management.analytics import router as analytics_router
 from app.management.applications import router as applications_router
@@ -29,16 +31,32 @@ async def lifespan(_: FastAPI):
     logger.info("Starting %s in %s mode", settings.app_name, settings.environment)
     yield
     logger.info("Shutting down %s", settings.app_name)
+    clear_all_gateway_caches()
+    await close_shared_http_client()
     await engine.dispose()
 
 
 def create_app() -> FastAPI:
+    clear_all_gateway_caches()
     settings = get_settings()
     app = FastAPI(
         title=settings.app_name,
         version="0.1.0",
         lifespan=lifespan,
     )
+
+    @app.middleware("http")
+    async def invalidate_cache_on_admin_write(request: Request, call_next):
+        is_admin_write = (
+            request.url.path.startswith("/api/admin/")
+            and request.method in ("POST", "PUT", "PATCH", "DELETE")
+        )
+        if is_admin_write:
+            clear_all_gateway_caches()
+        response = await call_next(request)
+        if is_admin_write and response.status_code < 400:
+            clear_all_gateway_caches()
+        return response
 
     app.add_middleware(
         CORSMiddleware,

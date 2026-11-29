@@ -9,6 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.base import utc_now
 from app.db.models import Application, RequestLog
+from app.gateway.cache import daily_quota_cache, is_cache_hit
 
 
 class InMemoryRateLimiter:
@@ -70,22 +71,35 @@ class InMemoryRateLimiter:
 rate_limiter = InMemoryRateLimiter()
 
 
+def increment_daily_quota_cache(app_id: str, tokens: int) -> None:
+    """Increment cached daily request/token counters after a completed request."""
+    cached = daily_quota_cache.get(app_id)
+    if is_cache_hit(cached):
+        req_count, token_count = cached
+        daily_quota_cache.set(app_id, (req_count + 1, token_count + max(0, tokens)))
+
+
 async def enforce_daily_quotas(app: Application, db: AsyncSession) -> None:
-    """Enforce application-level daily request and token limits via PostgreSQL."""
+    """Enforce application-level daily request and token limits via cache + PostgreSQL."""
     if app.rpd_limit is None and app.tpd_limit is None:
         return
 
-    since = utc_now() - timedelta(days=1)
-    stmt = select(
-        func.count(RequestLog.id),
-        func.coalesce(func.sum(RequestLog.total_tokens), 0),
-    ).where(
-        RequestLog.application_id == app.id,
-        RequestLog.created_at >= since,
-    )
-    row = (await db.execute(stmt)).one()
-    req_count = int(row[0] or 0)
-    token_count = int(row[1] or 0)
+    cached = daily_quota_cache.get(app.id)
+    if is_cache_hit(cached):
+        req_count, token_count = cached
+    else:
+        since = utc_now() - timedelta(days=1)
+        stmt = select(
+            func.count(RequestLog.id),
+            func.coalesce(func.sum(RequestLog.total_tokens), 0),
+        ).where(
+            RequestLog.application_id == app.id,
+            RequestLog.created_at >= since,
+        )
+        row = (await db.execute(stmt)).one()
+        req_count = int(row[0] or 0)
+        token_count = int(row[1] or 0)
+        daily_quota_cache.set(app.id, (req_count, token_count))
 
     if app.rpd_limit is not None and req_count >= app.rpd_limit:
         raise HTTPException(

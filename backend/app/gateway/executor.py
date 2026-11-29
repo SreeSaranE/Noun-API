@@ -8,6 +8,7 @@ from typing import Any
 import httpx
 from anyio import CancelScope
 from fastapi import HTTPException, status
+from sqlalchemy import update
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
 from app.core.crypto import decrypt_api_key
@@ -21,7 +22,10 @@ from app.db.models import (
     RequestAttempt,
     RequestLog,
 )
-from app.gateway.key_selector import get_eligible_keys, select_key
+from app.gateway.cache import provider_keys_cache
+from app.gateway.http_client import get_shared_http_client
+from app.gateway.key_selector import get_eligible_keys_cached, select_key
+from app.gateway.rate_limit import increment_daily_quota_cache
 from app.gateway.resolver import ResolvedRoute, ResolvedTarget
 from app.providers.base import NormalizedUsage, ProviderError
 from app.providers.registry import get_provider_adapter
@@ -111,6 +115,37 @@ def _apply_success(provider: Provider, key: ProviderKey, usage: NormalizedUsage)
     provider.circuit_open_until = None
 
 
+async def _persist_provider_state(db: AsyncSession, provider: Provider) -> None:
+    await db.execute(
+        update(Provider)
+        .where(Provider.id == provider.id)
+        .values(
+            health_status=provider.health_status,
+            consecutive_failures=provider.consecutive_failures,
+            circuit_open_until=provider.circuit_open_until,
+        )
+    )
+
+
+async def _persist_key_state(db: AsyncSession, key: ProviderKey) -> None:
+    await db.execute(
+        update(ProviderKey)
+        .where(ProviderKey.id == key.id)
+        .values(
+            status=key.status,
+            cooldown_until=key.cooldown_until,
+            total_requests=key.total_requests,
+            successful_requests=key.successful_requests,
+            failed_requests=key.failed_requests,
+            rate_limit_events=key.rate_limit_events,
+            estimated_tokens=key.estimated_tokens,
+            last_used_at=key.last_used_at,
+            last_success_at=key.last_success_at,
+            last_failure_at=key.last_failure_at,
+        )
+    )
+
+
 async def execute_chat_completion(
     route: ResolvedRoute,
     app: Application,
@@ -121,7 +156,7 @@ async def execute_chat_completion(
     """Execute a non-streaming chat completion with key rotation and automatic failover."""
     started = time.perf_counter()
     request_id = str(uuid.uuid4())
-    gw_settings = await get_gateway_runtime_settings(db)
+    gw_settings = route.gw_settings or await get_gateway_runtime_settings(db)
     log_content = gw_settings.log_request_content
 
     targets_to_try = [
@@ -149,124 +184,134 @@ async def execute_chat_completion(
     attempt_num = 0
     max_attempts = max(1, route.max_retries + 1)
 
-    async with httpx.AsyncClient(timeout=route.timeout_seconds) as http:
-        for target in targets_to_try:
-            provider = target.provider
-            target_model = target.upstream_model
-            target_model_record = target.model_record
-            if _is_circuit_open(provider):
-                continue
+    http = get_shared_http_client(route.timeout_seconds)
+    for target in targets_to_try:
+        provider = target.provider
+        target_model = target.upstream_model
+        target_model_record = target.model_record
+        if _is_circuit_open(provider):
+            continue
 
-            adapter = get_provider_adapter(provider.adapter_type)
-            strategy = route.strategy_override or provider.key_selection_strategy
+        adapter = get_provider_adapter(provider.adapter_type)
+        strategy = route.strategy_override or provider.key_selection_strategy
 
-            while attempt_num < max_attempts:
-                eligible = await get_eligible_keys(provider.id, db, exclude_key_ids=tried_key_ids)
-                if not eligible:
-                    break
+        while attempt_num < max_attempts:
+            eligible = await get_eligible_keys_cached(
+                provider.id, db, exclude_key_ids=tried_key_ids
+            )
+            if not eligible:
+                break
 
-                key = select_key(eligible, strategy, provider.id)
-                tried_key_ids.add(key.id)
-                attempt_num += 1
-                key.total_requests += 1
-                key.last_used_at = utc_now()
+            key = select_key(eligible, strategy, provider.id)
+            tried_key_ids.add(key.id)
+            attempt_num += 1
+            key.total_requests += 1
+            key.last_used_at = utc_now()
 
-                attempt_start = time.perf_counter()
-                raw_key = decrypt_api_key(key.encrypted_key)
+            attempt_start = time.perf_counter()
+            raw_key = decrypt_api_key(key.encrypted_key)
 
-                try:
-                    result = await adapter.chat_completion(
-                        http, provider.base_url, raw_key, target_model, payload
-                    )
-                    attempt_ms = int((time.perf_counter() - attempt_start) * 1000)
-                    total_ms = int((time.perf_counter() - started) * 1000)
+            try:
+                result = await adapter.chat_completion(
+                    http, provider.base_url, raw_key, target_model, payload
+                )
+                attempt_ms = int((time.perf_counter() - attempt_start) * 1000)
+                total_ms = int((time.perf_counter() - started) * 1000)
 
-                    _apply_success(provider, key, result.usage)
-                    attempts.append(
-                        RequestAttempt(
-                            request_id=request_id,
-                            attempt_number=attempt_num,
-                            provider_id=provider.id,
-                            provider_key_id=key.id,
-                            http_status=200,
-                            latency_ms=attempt_ms,
-                        )
-                    )
-                    req_log = RequestLog(
-                        id=request_id,
-                        application_id=app.id,
+                _apply_success(provider, key, result.usage)
+                await _persist_provider_state(db, provider)
+                await _persist_key_state(db, key)
+                increment_daily_quota_cache(app.id, result.usage.total_tokens)
+                attempts.append(
+                    RequestAttempt(
+                        request_id=request_id,
+                        attempt_number=attempt_num,
                         provider_id=provider.id,
                         provider_key_id=key.id,
-                        model_requested=model_requested,
-                        model_resolved=target_model,
-                        status="success",
                         http_status=200,
-                        latency_ms=total_ms,
-                        input_tokens=result.usage.input_tokens,
-                        output_tokens=result.usage.output_tokens,
-                        total_tokens=result.usage.total_tokens,
-                        estimated_cost=_compute_cost(target_model_record, result.usage),
-                        retry_count=attempt_num - 1,
-                        failover_occurred=attempt_num > 1,
-                        is_streaming=False,
-                        request_payload=payload if log_content else None,
-                        response_payload=result.raw_response if log_content else None,
-                        completed_at=utc_now(),
+                        latency_ms=attempt_ms,
                     )
-                    db.add(req_log)
-                    await db.flush()
-                    db.add_all(attempts)
-                    await db.commit()
-                    return result.raw_response
+                )
+                req_log = RequestLog(
+                    id=request_id,
+                    application_id=app.id,
+                    provider_id=provider.id,
+                    provider_key_id=key.id,
+                    model_requested=model_requested,
+                    model_resolved=target_model,
+                    status="success",
+                    http_status=200,
+                    latency_ms=total_ms,
+                    input_tokens=result.usage.input_tokens,
+                    output_tokens=result.usage.output_tokens,
+                    total_tokens=result.usage.total_tokens,
+                    estimated_cost=_compute_cost(target_model_record, result.usage),
+                    retry_count=attempt_num - 1,
+                    failover_occurred=attempt_num > 1,
+                    is_streaming=False,
+                    request_payload=payload if log_content else None,
+                    response_payload=result.raw_response if log_content else None,
+                    completed_at=utc_now(),
+                )
+                db.add(req_log)
+                await db.flush()
+                db.add_all(attempts)
+                await db.commit()
+                return result.raw_response
 
-                except ProviderError as err:
-                    attempt_ms = int((time.perf_counter() - attempt_start) * 1000)
-                    last_error = err
-                    _apply_key_failure(key, err, gw_settings.default_cooldown_seconds)
-                    _apply_provider_failure(provider, err)
-                    attempts.append(
-                        RequestAttempt(
-                            request_id=request_id,
-                            attempt_number=attempt_num,
-                            provider_id=provider.id,
-                            provider_key_id=key.id,
-                            http_status=err.http_status,
-                            error_type=err.category,
-                            error_detail=err.message,
-                            latency_ms=attempt_ms,
-                        )
+            except ProviderError as err:
+                attempt_ms = int((time.perf_counter() - attempt_start) * 1000)
+                last_error = err
+                _apply_key_failure(key, err, gw_settings.default_cooldown_seconds)
+                _apply_provider_failure(provider, err)
+                await _persist_provider_state(db, provider)
+                await _persist_key_state(db, key)
+                provider_keys_cache.delete(provider.id)
+                attempts.append(
+                    RequestAttempt(
+                        request_id=request_id,
+                        attempt_number=attempt_num,
+                        provider_id=provider.id,
+                        provider_key_id=key.id,
+                        http_status=err.http_status,
+                        error_type=err.category,
+                        error_detail=err.message,
+                        latency_ms=attempt_ms,
                     )
-                    if err.category == "bad_request":
-                        break
-                    if err.category == "provider_unavailable":
-                        break
-
-                except httpx.HTTPError as exc:
-                    attempt_ms = int((time.perf_counter() - attempt_start) * 1000)
-                    err = ProviderError(
-                        http_status=504 if isinstance(exc, httpx.TimeoutException) else 502,
-                        category="provider_unavailable",
-                        message=f"Upstream connection error: {type(exc).__name__}",
-                        is_key_specific=False,
-                    )
-                    last_error = err
-                    _apply_provider_failure(provider, err)
-                    attempts.append(
-                        RequestAttempt(
-                            request_id=request_id,
-                            attempt_number=attempt_num,
-                            provider_id=provider.id,
-                            provider_key_id=key.id,
-                            http_status=err.http_status,
-                            error_type=err.category,
-                            error_detail=err.message,
-                            latency_ms=attempt_ms,
-                        )
-                    )
+                )
+                if err.category == "bad_request":
+                    break
+                if err.category == "provider_unavailable":
                     break
 
-            if last_error and last_error.category == "bad_request":
+            except httpx.HTTPError as exc:
+                attempt_ms = int((time.perf_counter() - attempt_start) * 1000)
+                err = ProviderError(
+                    http_status=504 if isinstance(exc, httpx.TimeoutException) else 502,
+                    category="provider_unavailable",
+                    message=f"Upstream connection error: {type(exc).__name__}",
+                    is_key_specific=False,
+                )
+                last_error = err
+                _apply_provider_failure(provider, err)
+                await _persist_provider_state(db, provider)
+                await _persist_key_state(db, key)
+                attempts.append(
+                    RequestAttempt(
+                        request_id=request_id,
+                        attempt_number=attempt_num,
+                        provider_id=provider.id,
+                        provider_key_id=key.id,
+                        http_status=err.http_status,
+                        error_type=err.category,
+                        error_detail=err.message,
+                        latency_ms=attempt_ms,
+                    )
+                )
                 break
+
+        if last_error and last_error.category == "bad_request":
+            break
 
     total_ms = int((time.perf_counter() - started) * 1000)
     final_status = last_error.http_status if last_error else status.HTTP_503_SERVICE_UNAVAILABLE
@@ -316,7 +361,7 @@ async def prepare_stream_and_execute(
     """Select an eligible key and return an SSE stream generator with pre-stream failover."""
     started = time.perf_counter()
     request_id = str(uuid.uuid4())
-    gw_settings = await get_gateway_runtime_settings(db)
+    gw_settings = route.gw_settings or await get_gateway_runtime_settings(db)
     log_content = gw_settings.log_request_content
 
     providers_to_try = [route.provider, *route.fallback_providers]
@@ -331,108 +376,110 @@ async def prepare_stream_and_execute(
     first_chunk_sse: str | None = None
     latest_usage = NormalizedUsage()
     stream_gen: AsyncIterator[Any] | None = None
-    http_client = httpx.AsyncClient(timeout=route.timeout_seconds)
+    http_client = get_shared_http_client(route.timeout_seconds)
 
-    try:
-        for provider in providers_to_try:
-            if _is_circuit_open(provider):
-                continue
+    for provider in providers_to_try:
+        if _is_circuit_open(provider):
+            continue
 
-            adapter = get_provider_adapter(provider.adapter_type)
-            strategy = route.strategy_override or provider.key_selection_strategy
+        adapter = get_provider_adapter(provider.adapter_type)
+        strategy = route.strategy_override or provider.key_selection_strategy
 
-            while attempt_num < max_attempts:
-                eligible = await get_eligible_keys(provider.id, db, exclude_key_ids=tried_key_ids)
-                if not eligible:
-                    break
-
-                key = select_key(eligible, strategy, provider.id)
-                tried_key_ids.add(key.id)
-                attempt_num += 1
-                key.total_requests += 1
-                key.last_used_at = utc_now()
-                raw_key = decrypt_api_key(key.encrypted_key)
-                attempt_start = time.perf_counter()
-
-                try:
-                    candidate_gen = adapter.stream_chat_completion(
-                        http_client, provider.base_url, raw_key, route.upstream_model, payload
-                    )
-                    first_chunk = await candidate_gen.__anext__()
-                    first_chunk_sse = first_chunk.sse_line
-                    if first_chunk.usage:
-                        latest_usage = first_chunk.usage
-                    selected_provider = provider
-                    selected_key = key
-                    stream_gen = candidate_gen
-                    attempts.append(
-                        RequestAttempt(
-                            request_id=request_id,
-                            attempt_number=attempt_num,
-                            provider_id=provider.id,
-                            provider_key_id=key.id,
-                            http_status=200,
-                            latency_ms=int((time.perf_counter() - attempt_start) * 1000),
-                        )
-                    )
-                    break
-
-                except StopAsyncIteration:
-                    selected_provider = provider
-                    selected_key = key
-                    first_chunk_sse = "data: [DONE]\n\n"
-                    stream_gen = None
-                    break
-
-                except ProviderError as err:
-                    last_error = err
-                    _apply_key_failure(key, err, gw_settings.default_cooldown_seconds)
-                    _apply_provider_failure(provider, err)
-                    attempts.append(
-                        RequestAttempt(
-                            request_id=request_id,
-                            attempt_number=attempt_num,
-                            provider_id=provider.id,
-                            provider_key_id=key.id,
-                            http_status=err.http_status,
-                            error_type=err.category,
-                            error_detail=err.message,
-                            latency_ms=int((time.perf_counter() - attempt_start) * 1000),
-                        )
-                    )
-                    if err.category in ("bad_request", "provider_unavailable"):
-                        break
-
-                except httpx.HTTPError as exc:
-                    err = ProviderError(
-                        http_status=504 if isinstance(exc, httpx.TimeoutException) else 502,
-                        category="provider_unavailable",
-                        message=f"Upstream stream connection error: {type(exc).__name__}",
-                    )
-                    last_error = err
-                    _apply_provider_failure(provider, err)
-                    attempts.append(
-                        RequestAttempt(
-                            request_id=request_id,
-                            attempt_number=attempt_num,
-                            provider_id=provider.id,
-                            provider_key_id=key.id,
-                            http_status=err.http_status,
-                            error_type=err.category,
-                            error_detail=err.message,
-                            latency_ms=int((time.perf_counter() - attempt_start) * 1000),
-                        )
-                    )
-                    break
-
-            if selected_provider is not None or (last_error and last_error.category == "bad_request"):
+        while attempt_num < max_attempts:
+            eligible = await get_eligible_keys_cached(
+                provider.id, db, exclude_key_ids=tried_key_ids
+            )
+            if not eligible:
                 break
-    except Exception:
-        await http_client.aclose()
-        raise
+
+            key = select_key(eligible, strategy, provider.id)
+            tried_key_ids.add(key.id)
+            attempt_num += 1
+            key.total_requests += 1
+            key.last_used_at = utc_now()
+            raw_key = decrypt_api_key(key.encrypted_key)
+            attempt_start = time.perf_counter()
+
+            try:
+                candidate_gen = adapter.stream_chat_completion(
+                    http_client, provider.base_url, raw_key, route.upstream_model, payload
+                )
+                first_chunk = await candidate_gen.__anext__()
+                first_chunk_sse = first_chunk.sse_line
+                if first_chunk.usage:
+                    latest_usage = first_chunk.usage
+                selected_provider = provider
+                selected_key = key
+                stream_gen = candidate_gen
+                attempts.append(
+                    RequestAttempt(
+                        request_id=request_id,
+                        attempt_number=attempt_num,
+                        provider_id=provider.id,
+                        provider_key_id=key.id,
+                        http_status=200,
+                        latency_ms=int((time.perf_counter() - attempt_start) * 1000),
+                    )
+                )
+                break
+
+            except StopAsyncIteration:
+                selected_provider = provider
+                selected_key = key
+                first_chunk_sse = "data: [DONE]\n\n"
+                stream_gen = None
+                break
+
+            except ProviderError as err:
+                last_error = err
+                _apply_key_failure(key, err, gw_settings.default_cooldown_seconds)
+                _apply_provider_failure(provider, err)
+                await _persist_provider_state(db, provider)
+                await _persist_key_state(db, key)
+                provider_keys_cache.delete(provider.id)
+                attempts.append(
+                    RequestAttempt(
+                        request_id=request_id,
+                        attempt_number=attempt_num,
+                        provider_id=provider.id,
+                        provider_key_id=key.id,
+                        http_status=err.http_status,
+                        error_type=err.category,
+                        error_detail=err.message,
+                        latency_ms=int((time.perf_counter() - attempt_start) * 1000),
+                    )
+                )
+                if err.category in ("bad_request", "provider_unavailable"):
+                    break
+
+            except httpx.HTTPError as exc:
+                err = ProviderError(
+                    http_status=504 if isinstance(exc, httpx.TimeoutException) else 502,
+                    category="provider_unavailable",
+                    message=f"Upstream stream connection error: {type(exc).__name__}",
+                )
+                last_error = err
+                _apply_provider_failure(provider, err)
+                await _persist_provider_state(db, provider)
+                await _persist_key_state(db, key)
+                attempts.append(
+                    RequestAttempt(
+                        request_id=request_id,
+                        attempt_number=attempt_num,
+                        provider_id=provider.id,
+                        provider_key_id=key.id,
+                        http_status=err.http_status,
+                        error_type=err.category,
+                        error_detail=err.message,
+                        latency_ms=int((time.perf_counter() - attempt_start) * 1000),
+                    )
+                )
+                break
+
+        if selected_provider is not None or (last_error and last_error.category == "bad_request"):
+            break
 
     if selected_provider is None or selected_key is None or first_chunk_sse is None:
-        await http_client.aclose()
         total_ms = int((time.perf_counter() - started) * 1000)
         final_status = last_error.http_status if last_error else status.HTTP_503_SERVICE_UNAVAILABLE
         final_type = last_error.category if last_error else "no_available_keys"
@@ -489,7 +536,8 @@ async def prepare_stream_and_execute(
         for a in attempts
     ]
     # Persist any pre-stream key cooldowns/failures before returning the stream
-    await db.commit()
+    if last_error is not None:
+        await db.commit()
 
     async def _sse_generator() -> AsyncIterator[str]:
         nonlocal latest_usage
@@ -512,14 +560,14 @@ async def prepare_stream_and_execute(
             logger.warning("Stream interrupted: %s", exc)
         finally:
             total_ms = int((time.perf_counter() - started) * 1000)
+            increment_daily_quota_cache(app_id, latest_usage.total_tokens)
             with CancelScope(shield=True):
-                await http_client.aclose()
                 try:
                     async with AsyncSession(bind=async_bind, expire_on_commit=False) as log_db:
-                        prov = await log_db.get(Provider, selected_provider_id)
-                        key = await log_db.get(ProviderKey, selected_key_id)
-                        if stream_status == "success" and prov is not None and key is not None:
-                            _apply_success(prov, key, latest_usage)
+                        if stream_status == "success":
+                            _apply_success(selected_provider, selected_key, latest_usage)
+                            await _persist_provider_state(log_db, selected_provider)
+                            await _persist_key_state(log_db, selected_key)
 
                         req_log = RequestLog(
                             id=request_id,

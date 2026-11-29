@@ -5,8 +5,9 @@ from fastapi import HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.runtime_settings import get_gateway_runtime_settings
+from app.core.runtime_settings import GatewayRuntimeSettings, get_gateway_runtime_settings
 from app.db.models import Application, Model, Provider, RoutingPolicy
+from app.gateway.cache import is_cache_hit, route_cache
 
 
 @dataclass
@@ -26,6 +27,39 @@ class ResolvedRoute:
     max_retries: int
     timeout_seconds: float
     fallback_targets: list[ResolvedTarget] = field(default_factory=list)
+    gw_settings: GatewayRuntimeSettings | None = None
+
+
+def _snapshot_provider(p: Provider) -> Provider:
+    return Provider(
+        id=p.id,
+        name=p.name,
+        slug=p.slug,
+        adapter_type=p.adapter_type,
+        base_url=p.base_url,
+        is_enabled=p.is_enabled,
+        key_selection_strategy=p.key_selection_strategy,
+        health_status=p.health_status,
+        consecutive_failures=p.consecutive_failures,
+        circuit_open_until=p.circuit_open_until,
+    )
+
+
+def _snapshot_model(m: Model | None) -> Model | None:
+    if m is None:
+        return None
+    return Model(
+        id=m.id,
+        provider_id=m.provider_id,
+        upstream_name=m.upstream_name,
+        alias=m.alias,
+        context_limit=m.context_limit,
+        supports_streaming=m.supports_streaming,
+        supports_multimodal=m.supports_multimodal,
+        input_cost_per_1m=m.input_cost_per_1m,
+        output_cost_per_1m=m.output_cost_per_1m,
+        is_enabled=m.is_enabled,
+    )
 
 
 def _check_app_permissions(
@@ -71,6 +105,14 @@ async def resolve_route(
 ) -> ResolvedRoute:
     """Resolve requested model/alias into target provider, upstream model, and routing policy."""
     gw_settings = await get_gateway_runtime_settings(db)
+    cached_route = route_cache.get(model_requested)
+    if is_cache_hit(cached_route):
+        _check_app_permissions(
+            app, cached_route.provider, model_requested, cached_route.upstream_model
+        )
+        cached_route.gw_settings = gw_settings
+        return cached_route
+
     model_record: Model | None = None
     provider: Provider | None = None
     upstream_model = model_requested
@@ -164,21 +206,36 @@ async def resolve_route(
             },
         )
 
-    _check_app_permissions(app, provider, model_requested, upstream_model)
-
     fallback_providers: list[Provider] = []
     fallback_targets: list[ResolvedTarget] = []
     if policy and policy.fallback_provider_ids:
-        for fb_id in policy.fallback_provider_ids:
-            fb = await db.get(Provider, fb_id)
-            if fb is not None and fb.is_enabled and fb.id != provider.id:
-                fallback_providers.append(fb)
-                fb_model_res = await db.execute(
+        fb_ids = [fb_id for fb_id in policy.fallback_provider_ids if fb_id != provider.id]
+        if fb_ids:
+            fb_rows = (
+                await db.execute(
+                    select(Provider).where(Provider.id.in_(fb_ids), Provider.is_enabled.is_(True))
+                )
+            ).scalars().all()
+            fb_by_id = {fb.id: fb for fb in fb_rows}
+
+            fb_models_rows = (
+                await db.execute(
                     select(Model)
-                    .where(Model.provider_id == fb.id, Model.is_enabled.is_(True))
+                    .where(Model.provider_id.in_(list(fb_by_id.keys())), Model.is_enabled.is_(True))
                     .order_by(Model.created_at.asc())
                 )
-                fb_models = list(fb_model_res.scalars().all())
+            ).scalars().all()
+            models_by_provider: dict[str, list[Model]] = {}
+            for m in fb_models_rows:
+                models_by_provider.setdefault(m.provider_id, []).append(m)
+
+            for fb_id in fb_ids:
+                fb = fb_by_id.get(fb_id)
+                if fb is None:
+                    continue
+                fb_snap = _snapshot_provider(fb)
+                fallback_providers.append(fb_snap)
+                fb_models = models_by_provider.get(fb.id, [])
                 matched_fb_model = next(
                     (
                         m
@@ -190,19 +247,23 @@ async def resolve_route(
                 fb_upstream = matched_fb_model.upstream_name if matched_fb_model else upstream_model
                 fallback_targets.append(
                     ResolvedTarget(
-                        provider=fb,
+                        provider=fb_snap,
                         upstream_model=fb_upstream,
-                        model_record=matched_fb_model,
+                        model_record=_snapshot_model(matched_fb_model),
                     )
                 )
 
-    return ResolvedRoute(
-        provider=provider,
+    resolved = ResolvedRoute(
+        provider=_snapshot_provider(provider),
         fallback_providers=fallback_providers,
         upstream_model=upstream_model,
-        model_record=model_record,
+        model_record=_snapshot_model(model_record),
         strategy_override=policy.strategy_override if policy else None,
         max_retries=policy.max_retries if policy else gw_settings.max_retries,
         timeout_seconds=policy.timeout_seconds if policy else gw_settings.timeout_seconds,
         fallback_targets=fallback_targets,
+        gw_settings=gw_settings,
     )
+    route_cache.set(model_requested, resolved)
+    _check_app_permissions(app, resolved.provider, model_requested, upstream_model)
+    return resolved

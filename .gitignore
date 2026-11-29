@@ -2,6 +2,7 @@
 .env.*
 .env.1
 
+test/
 .venv/
 __pycache__/
 *.pyc
