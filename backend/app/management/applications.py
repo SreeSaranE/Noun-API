@@ -91,6 +91,31 @@ def _key_info(k: ApplicationKey) -> ApplicationKeyInfo:
     )
 
 
+def _to_app_response(
+    app: Application,
+    keys: list[ApplicationKeyInfo],
+    total_requests: int,
+    total_tokens: int,
+) -> ApplicationResponse:
+    return ApplicationResponse(
+        id=app.id,
+        name=app.name,
+        description=app.description,
+        is_active=app.is_active,
+        allowed_providers=app.allowed_providers,
+        allowed_models=app.allowed_models,
+        rpm_limit=app.rpm_limit,
+        rpd_limit=app.rpd_limit,
+        tpd_limit=app.tpd_limit,
+        max_concurrent=app.max_concurrent,
+        last_request_at=app.last_request_at,
+        created_at=app.created_at,
+        total_requests=total_requests,
+        total_tokens=total_tokens,
+        keys=keys,
+    )
+
+
 async def _build_app_response(app: Application, db: AsyncSession) -> ApplicationResponse:
     keys_res = await db.execute(
         select(ApplicationKey)
@@ -108,22 +133,11 @@ async def _build_app_response(app: Application, db: AsyncSession) -> Application
         )
     ).one()
 
-    return ApplicationResponse(
-        id=app.id,
-        name=app.name,
-        description=app.description,
-        is_active=app.is_active,
-        allowed_providers=app.allowed_providers,
-        allowed_models=app.allowed_models,
-        rpm_limit=app.rpm_limit,
-        rpd_limit=app.rpd_limit,
-        tpd_limit=app.tpd_limit,
-        max_concurrent=app.max_concurrent,
-        last_request_at=app.last_request_at,
-        created_at=app.created_at,
+    return _to_app_response(
+        app,
+        keys=keys,
         total_requests=int(stats_row[0] or 0),
         total_tokens=int(stats_row[1] or 0),
-        keys=keys,
     )
 
 
@@ -134,7 +148,41 @@ async def list_applications(
 ) -> list[ApplicationResponse]:
     res = await db.execute(select(Application).order_by(Application.created_at.desc()))
     apps = res.scalars().all()
-    return [await _build_app_response(a, db) for a in apps]
+    if not apps:
+        return []
+
+    app_ids = [a.id for a in apps]
+    keys_res = await db.execute(
+        select(ApplicationKey)
+        .where(ApplicationKey.application_id.in_(app_ids))
+        .order_by(ApplicationKey.created_at.desc())
+    )
+    keys_by_app: dict[str, list[ApplicationKeyInfo]] = {}
+    for k in keys_res.scalars().all():
+        keys_by_app.setdefault(k.application_id, []).append(_key_info(k))
+
+    stats_rows = (
+        await db.execute(
+            select(
+                RequestLog.application_id,
+                func.count(RequestLog.id),
+                func.coalesce(func.sum(RequestLog.total_tokens), 0),
+            )
+            .where(RequestLog.application_id.in_(app_ids))
+            .group_by(RequestLog.application_id)
+        )
+    ).all()
+    stats_by_app = {r[0]: (int(r[1] or 0), int(r[2] or 0)) for r in stats_rows}
+
+    return [
+        _to_app_response(
+            a,
+            keys=keys_by_app.get(a.id, []),
+            total_requests=stats_by_app.get(a.id, (0, 0))[0],
+            total_tokens=stats_by_app.get(a.id, (0, 0))[1],
+        )
+        for a in apps
+    ]
 
 
 @router.post("", response_model=ApplicationCreateResponse, status_code=status.HTTP_201_CREATED)

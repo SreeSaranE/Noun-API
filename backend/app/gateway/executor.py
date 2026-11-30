@@ -200,21 +200,9 @@ async def _persist_non_stream_success(
         logger.exception("Failed to persist non-streaming request log %s", req_log_data.get("id"))
 
 
-async def execute_chat_completion(
-    route: ResolvedRoute,
-    app: Application,
-    model_requested: str,
-    payload: dict[str, Any],
-    db: AsyncSession,
-    background_tasks: BackgroundTasks | None = None,
-) -> dict[str, Any]:
-    """Execute a non-streaming chat completion with key rotation and automatic failover."""
-    started = time.perf_counter()
-    request_id = str(uuid.uuid4())
-    gw_settings = route.gw_settings or await get_gateway_runtime_settings(db)
-    log_content = gw_settings.log_request_content
-
-    targets_to_try = [
+def _build_targets(route: ResolvedRoute) -> list[ResolvedTarget]:
+    """Return primary target followed by ordered fallback targets with per-provider models."""
+    return [
         ResolvedTarget(
             provider=route.provider,
             upstream_model=route.upstream_model,
@@ -233,6 +221,23 @@ async def execute_chat_completion(
             ]
         ),
     ]
+
+
+async def execute_chat_completion(
+    route: ResolvedRoute,
+    app: Application,
+    model_requested: str,
+    payload: dict[str, Any],
+    db: AsyncSession,
+    background_tasks: BackgroundTasks | None = None,
+) -> dict[str, Any]:
+    """Execute a non-streaming chat completion with key rotation and automatic failover."""
+    started = time.perf_counter()
+    request_id = str(uuid.uuid4())
+    gw_settings = route.gw_settings or await get_gateway_runtime_settings(db)
+    log_content = gw_settings.log_request_content
+
+    targets_to_try = _build_targets(route)
     tried_key_ids: set[str] = set()
     attempts: list[RequestAttempt] = []
     last_error: ProviderError | None = None
@@ -464,13 +469,14 @@ async def prepare_stream_and_execute(
     gw_settings = route.gw_settings or await get_gateway_runtime_settings(db)
     log_content = gw_settings.log_request_content
 
-    providers_to_try = [route.provider, *route.fallback_providers]
+    targets_to_try = _build_targets(route)
     tried_key_ids: set[str] = set()
     attempts: list[RequestAttempt] = []
     last_error: ProviderError | None = None
     attempt_num = 0
     max_attempts = max(1, route.max_retries + 1)
 
+    selected_target: ResolvedTarget | None = None
     selected_provider: Provider | None = None
     selected_key: ProviderKey | None = None
     first_chunk_sse: str | None = None
@@ -478,7 +484,9 @@ async def prepare_stream_and_execute(
     stream_gen: AsyncIterator[Any] | None = None
     http_client = get_shared_http_client(route.timeout_seconds)
 
-    for provider in providers_to_try:
+    for target in targets_to_try:
+        provider = target.provider
+        target_model = target.upstream_model
         if _is_circuit_open(provider):
             continue
 
@@ -502,12 +510,13 @@ async def prepare_stream_and_execute(
 
             try:
                 candidate_gen = adapter.stream_chat_completion(
-                    http_client, provider.base_url, raw_key, route.upstream_model, payload
+                    http_client, provider.base_url, raw_key, target_model, payload
                 )
                 first_chunk = await candidate_gen.__anext__()
                 first_chunk_sse = first_chunk.sse_line
                 if first_chunk.usage:
                     latest_usage = first_chunk.usage
+                selected_target = target
                 selected_provider = provider
                 selected_key = key
                 stream_gen = candidate_gen
@@ -524,6 +533,7 @@ async def prepare_stream_and_execute(
                 break
 
             except StopAsyncIteration:
+                selected_target = target
                 selected_provider = provider
                 selected_key = key
                 first_chunk_sse = "data: [DONE]\n\n"
@@ -629,9 +639,12 @@ async def prepare_stream_and_execute(
     app_key_id = getattr(app, "_authenticated_key_id", None)
     selected_provider_id = selected_provider.id
     selected_key_id = selected_key.id
-    upstream_model = route.upstream_model
-    input_cost_per_1m = route.model_record.input_cost_per_1m if route.model_record else None
-    output_cost_per_1m = route.model_record.output_cost_per_1m if route.model_record else None
+    upstream_model = selected_target.upstream_model if selected_target else route.upstream_model
+    resolved_model_record = (
+        selected_target.model_record if selected_target else route.model_record
+    )
+    input_cost_per_1m = resolved_model_record.input_cost_per_1m if resolved_model_record else None
+    output_cost_per_1m = resolved_model_record.output_cost_per_1m if resolved_model_record else None
     attempt_snapshots = [
         {
             "request_id": a.request_id,

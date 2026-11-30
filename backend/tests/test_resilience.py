@@ -243,3 +243,78 @@ async def test_streaming_respects_max_concurrent_until_stream_ends(
             json={"model": "fast-llama", "messages": [{"role": "user", "content": "hi"}]},
         )
         assert ok_res.status_code == 200
+
+
+async def test_streaming_cross_provider_fallback_uses_target_model(
+    client: AsyncClient, db_session: AsyncSession
+):
+    from app.db.models import Model
+
+    raw_key, primary, _, _ = await _seed_gateway_data(db_session)
+
+    fallback = Provider(
+        name="Google Stream FB",
+        slug="google-stream-fb",
+        adapter_type="gemini",
+        base_url="https://generativelanguage.googleapis.com/v1beta",
+        is_enabled=True,
+    )
+    db_session.add(fallback)
+    await db_session.flush()
+    db_session.add(
+        ProviderKey(
+            provider_id=fallback.id,
+            label="Gemini Stream Key",
+            encrypted_key=encrypt_api_key("AIzaStreamFallbackKey123"),
+            key_hint="AIza...k123",
+            status="active",
+        )
+    )
+    db_session.add(
+        Model(
+            provider_id=fallback.id,
+            upstream_name="gemini-2.0-flash",
+            is_enabled=True,
+        )
+    )
+    db_session.add(
+        RoutingPolicy(
+            name="Stream Fallback Policy",
+            model_pattern="fast-llama",
+            primary_provider_id=primary.id,
+            fallback_provider_ids=[fallback.id],
+            max_retries=2,
+        )
+    )
+    await db_session.commit()
+
+    sse_body = (
+        'data: {"candidates":[{"content":{"parts":[{"text":"stream fallback"}]},'
+        '"finishReason":"STOP"}]}\n\n'
+    )
+    with respx.mock(assert_all_called=True) as mock:
+        mock.post("https://integrate.api.nvidia.com/v1/chat/completions").mock(
+            return_value=httpx.Response(503, text="service unavailable")
+        )
+        fb_route = mock.post(
+            "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:streamGenerateContent?alt=sse"
+        ).mock(
+            return_value=httpx.Response(
+                200,
+                headers={"content-type": "text/event-stream"},
+                content=sse_body.encode(),
+            )
+        )
+        res = await client.post(
+            "/v1/chat/completions",
+            headers={"Authorization": f"Bearer {raw_key}"},
+            json={
+                "model": "fast-llama",
+                "messages": [{"role": "user", "content": "hi"}],
+                "stream": True,
+            },
+        )
+
+    assert res.status_code == 200
+    assert len(fb_route.calls) == 1
+    assert "stream fallback" in res.text
