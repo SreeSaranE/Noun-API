@@ -102,3 +102,36 @@ async def test_applications_models_and_routing_crud(client: AsyncClient):
         json={"alias": "fast-model"},
     )
     assert dup_patch.status_code == 409
+
+    # Routing PATCH validation: missing provider returns 404, duplicate name returns 409
+    policy_id = r_res.json()["id"]
+    bad_prov = await client.patch(
+        f"/api/admin/routing/{policy_id}",
+        headers=headers,
+        json={"primary_provider_id": "nonexistent-provider"},
+    )
+    assert bad_prov.status_code == 404
+
+    bad_fb = await client.patch(
+        f"/api/admin/routing/{policy_id}",
+        headers=headers,
+        json={"fallback_provider_ids": ["nonexistent-fb"]},
+    )
+    assert bad_fb.status_code == 404
+
+    r2_res = await client.post(
+        "/api/admin/routing",
+        headers=headers,
+        json={
+            "name": "Pro Policy",
+            "model_pattern": "pro-*",
+            "primary_provider_id": provider_id,
+        },
+    )
+    assert r2_res.status_code == 201
+    dup_r = await client.patch(
+        f"/api/admin/routing/{r2_res.json()['id']}",
+        headers=headers,
+        json={"name": "Default Fast"},
+    )
+    assert dup_r.status_code == 409

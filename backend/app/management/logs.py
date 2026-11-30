@@ -147,6 +147,8 @@ async def list_request_logs(
             base_stmt.order_by(RequestLog.created_at.desc()).limit(limit).offset(offset)
         )
     ).scalars().all()
+    if not rows:
+        return RequestLogPageResponse(total=total, items=[])
 
     apps, provs, keys = await _load_label_maps(db)
 
