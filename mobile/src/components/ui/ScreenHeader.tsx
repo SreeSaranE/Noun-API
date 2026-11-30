@@ -1,6 +1,7 @@
 import React from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 import Ionicons from "@expo/vector-icons/Ionicons";
+import { useSidebar } from "../../context/SidebarContext";
 import { useTheme } from "../../theme/ThemeContext";
 import { spacing, type } from "../../theme/tokens";
 
@@ -14,6 +15,7 @@ interface ScreenHeaderProps {
 
 export function ScreenHeader({ title, subtitle, onBack, left, right }: ScreenHeaderProps) {
   const { colors } = useTheme();
+  const { openSidebar } = useSidebar();
 
   return (
     <View style={[styles.container, { borderBottomColor: colors.separator }]}>
@@ -28,7 +30,16 @@ export function ScreenHeader({ title, subtitle, onBack, left, right }: ScreenHea
         </Pressable>
       ) : left ? (
         <View style={styles.left}>{left}</View>
-      ) : null}
+      ) : (
+        <Pressable
+          onPress={openSidebar}
+          accessibilityRole="button"
+          accessibilityLabel="Open menu"
+          style={({ pressed }) => [styles.iconBtn, { opacity: pressed ? 0.5 : 1 }]}
+        >
+          <Ionicons name="menu-outline" size={24} color={colors.text} />
+        </Pressable>
+      )}
       <View style={styles.textCol}>
         <Text style={[type.headline, { color: colors.text }]} numberOfLines={1}>
           {title}

@@ -1,16 +1,19 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
   Image,
+  Keyboard,
   KeyboardAvoidingView,
   Platform,
   Pressable,
   ScrollView,
   StyleSheet,
   Text,
+  TextInput,
   View,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import Ionicons from "@expo/vector-icons/Ionicons";
+import { checkServerAvailable, DEFAULT_API_URL } from "../../api/client";
 import { Button } from "../../components/ui/Button";
 import { Card } from "../../components/ui/Card";
 import { Input } from "../../components/ui/Input";
@@ -20,49 +23,87 @@ import { useTheme } from "../../theme/ThemeContext";
 import { spacing, type } from "../../theme/tokens";
 
 export default function LoginScreen() {
-  const { colors, scheme, setPreference } = useTheme();
+  const { colors } = useTheme();
   const { serverUrl, setupRequired, checkServer, login, setup } = useAuth();
   const { pushToast } = useToast();
 
-  const [url, setUrl] = useState(serverUrl || "http://localhost:8000");
+  const scrollRef = useRef<ScrollView>(null);
+  const passwordRef = useRef<TextInput>(null);
+
+  const [url, setUrl] = useState(serverUrl || DEFAULT_API_URL);
+  const [showServerUrl, setShowServerUrl] = useState(false);
+  const [urlError, setUrlError] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
-  const [checking, setChecking] = useState(false);
+  const [showPassword, setShowPassword] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [keyboardVisible, setKeyboardVisible] = useState(false);
 
   useEffect(() => {
     if (serverUrl) setUrl(serverUrl);
   }, [serverUrl]);
 
-  async function handleCheckServer() {
-    if (!url.trim()) return;
-    setChecking(true);
-    try {
-      const needsSetup = await checkServer(url);
-      pushToast(
-        needsSetup ? "Connected — initial setup required" : "Server connected",
-        "success"
-      );
-    } catch (err: any) {
-      pushToast(err.message || "Failed to connect to server", "error");
-    } finally {
-      setChecking(false);
-    }
+  useEffect(() => {
+    const showEvent = Platform.OS === "ios" ? "keyboardWillShow" : "keyboardDidShow";
+    const hideEvent = Platform.OS === "ios" ? "keyboardWillHide" : "keyboardDidHide";
+
+    const showSub = Keyboard.addListener(showEvent, () => {
+      setKeyboardVisible(true);
+      requestAnimationFrame(() => {
+        scrollRef.current?.scrollToEnd({ animated: true });
+      });
+    });
+    const hideSub = Keyboard.addListener(hideEvent, () => {
+      setKeyboardVisible(false);
+    });
+
+    return () => {
+      showSub.remove();
+      hideSub.remove();
+    };
+  }, []);
+
+  function scrollFormIntoView() {
+    setTimeout(() => {
+      scrollRef.current?.scrollToEnd({ animated: true });
+    }, 80);
   }
 
   async function handleSubmit() {
-    if (!url.trim() || !email.trim() || !password) {
-      pushToast("Enter server URL, email, and password", "error");
+    const targetUrl = (showServerUrl ? url : serverUrl || DEFAULT_API_URL)
+      .trim()
+      .replace(/\/+$/, "");
+
+    if (!email.trim() || !password) {
+      pushToast("Enter email and password", "error");
       return;
     }
+
+    if (!/^https?:\/\/.+/i.test(targetUrl)) {
+      setShowServerUrl(true);
+      setUrlError("Enter a valid http:// or https:// Server URL.");
+      pushToast("Enter a valid Server URL", "error");
+      return;
+    }
+
     setSubmitting(true);
+    setUrlError("");
     try {
-      const needsSetup = await checkServer(url);
+      const available = await checkServerAvailable(targetUrl);
+      if (!available) {
+        setShowServerUrl(true);
+        setUrl(targetUrl);
+        setUrlError("Server is unreachable. Please update the Server URL and try again.");
+        pushToast("Server is unreachable. Update Server URL.", "error");
+        return;
+      }
+
+      const needsSetup = await checkServer(targetUrl);
       if (needsSetup) {
-        await setup(url, email.trim(), password);
+        await setup(targetUrl, email.trim(), password);
         pushToast("Admin account created", "success");
       } else {
-        await login(url, email.trim(), password);
+        await login(targetUrl, email.trim(), password);
         pushToast("Signed in", "success");
       }
     } catch (err: any) {
@@ -76,94 +117,104 @@ export default function LoginScreen() {
     <SafeAreaView style={[styles.safe, { backgroundColor: colors.grouped }]}>
       <KeyboardAvoidingView
         style={styles.flex}
-        behavior={Platform.OS === "ios" ? "padding" : undefined}
+        behavior={Platform.OS === "ios" ? "padding" : "height"}
       >
         <ScrollView
-          contentContainerStyle={styles.scroll}
+          ref={scrollRef}
+          contentContainerStyle={[
+            styles.scroll,
+            keyboardVisible && styles.scrollKeyboardOpen,
+          ]}
+          showsVerticalScrollIndicator={false}
           keyboardShouldPersistTaps="handled"
+          automaticallyAdjustKeyboardInsets={Platform.OS === "ios"}
         >
-          <View style={styles.topBar}>
-            <Pressable
-              onPress={() => setPreference(scheme === "dark" ? "light" : "dark")}
-              style={({ pressed }) => [
-                styles.themeBtn,
-                {
-                  backgroundColor: colors.card,
-                  borderColor: colors.separator,
-                  opacity: pressed ? 0.7 : 1,
-                },
-              ]}
-            >
-              <Ionicons
-                name={scheme === "dark" ? "sunny-outline" : "moon-outline"}
-                size={16}
-                color={colors.textSecondary}
-              />
-              <Text style={[type.caption, { color: colors.textSecondary }]}>
-                {scheme === "dark" ? "Light" : "Dark"}
+          <View style={styles.container}>
+            <View style={styles.header}>
+              <Image source={require("../../../assets/icon.png")} style={styles.logo} />
+              <Text style={[type.title, styles.title, { color: colors.text }]}>Noun API</Text>
+              <Text style={[type.body, styles.subtitle, { color: colors.textSecondary }]}>
+                {setupRequired
+                  ? "Create your administrator account"
+                  : "Sign in to your gateway"}
               </Text>
-            </Pressable>
-          </View>
-
-          <View style={styles.header}>
-            <View style={styles.brandRow}>
-              <Image
-                source={require("../../../assets/icon.png")}
-                style={styles.logo}
-              />
-              <Text style={[type.title, { color: colors.text }]}>Noun API</Text>
             </View>
-            <Text style={[type.body, { color: colors.textSecondary, marginTop: 6 }]}>
-              {setupRequired
-                ? "Create the initial administrator account."
-                : "Sign in to manage providers, keys, and applications."}
-            </Text>
+
+            <Card style={styles.card}>
+              <View style={styles.form}>
+                {showServerUrl && (
+                  <Input
+                    label="Server URL"
+                    value={url}
+                    onChangeText={(text) => {
+                      setUrl(text);
+                      if (urlError) setUrlError("");
+                    }}
+                    onFocus={scrollFormIntoView}
+                    placeholder={DEFAULT_API_URL}
+                    autoCapitalize="none"
+                    autoCorrect={false}
+                    keyboardType="url"
+                    error={urlError || undefined}
+                  />
+                )}
+
+                <Input
+                  label="Email"
+                  value={email}
+                  onChangeText={setEmail}
+                  onFocus={scrollFormIntoView}
+                  placeholder="admin@example.com"
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                  autoComplete="email"
+                  textContentType="emailAddress"
+                  keyboardType="email-address"
+                  returnKeyType="next"
+                  submitBehavior="submit"
+                  onSubmitEditing={() => passwordRef.current?.focus()}
+                />
+
+                <Input
+                  inputRef={passwordRef}
+                  label="Password"
+                  value={password}
+                  onChangeText={setPassword}
+                  onFocus={scrollFormIntoView}
+                  placeholder="••••••••"
+                  secureTextEntry={!showPassword}
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                  autoComplete="password"
+                  textContentType="password"
+                  returnKeyType="done"
+                  onSubmitEditing={handleSubmit}
+                  right={
+                    <Pressable
+                      onPress={() => setShowPassword((prev) => !prev)}
+                      hitSlop={8}
+                      accessibilityRole="button"
+                      accessibilityLabel={showPassword ? "Hide password" : "Show password"}
+                      style={({ pressed }) => ({ opacity: pressed ? 0.5 : 1 })}
+                    >
+                      <Ionicons
+                        name={showPassword ? "eye-off-outline" : "eye-outline"}
+                        size={20}
+                        color={colors.textSecondary}
+                      />
+                    </Pressable>
+                  }
+                />
+
+                <Button
+                  title={setupRequired ? "Create Admin Account" : "Sign In"}
+                  loading={submitting}
+                  onPress={handleSubmit}
+                  style={styles.submitBtn}
+                />
+              </View>
+            </Card>
           </View>
-
-          <Card style={styles.card}>
-            <View style={styles.form}>
-              <Input
-                label="Server URL"
-                value={url}
-                onChangeText={setUrl}
-                placeholder="https://your-gateway.onrender.com"
-                autoCapitalize="none"
-                autoCorrect={false}
-                keyboardType="url"
-              />
-              <Button
-                title="Test Connection"
-                variant="secondary"
-                size="sm"
-                loading={checking}
-                onPress={handleCheckServer}
-              />
-
-              <Input
-                label="Email"
-                value={email}
-                onChangeText={setEmail}
-                placeholder="admin@example.com"
-                autoCapitalize="none"
-                autoCorrect={false}
-                keyboardType="email-address"
-              />
-              <Input
-                label="Password"
-                value={password}
-                onChangeText={setPassword}
-                placeholder="••••••••"
-                secureTextEntry
-              />
-
-              <Button
-                title={setupRequired ? "Create Admin Account" : "Sign In"}
-                loading={submitting}
-                onPress={handleSubmit}
-                style={styles.submitBtn}
-              />
-            </View>
-          </Card>
         </ScrollView>
       </KeyboardAvoidingView>
     </SafeAreaView>
@@ -176,34 +227,34 @@ const styles = StyleSheet.create({
   scroll: {
     flexGrow: 1,
     justifyContent: "center",
-    padding: spacing.md,
-    paddingBottom: spacing.xl,
+    padding: spacing.lg,
   },
-  topBar: {
-    alignItems: "flex-end",
-    marginBottom: spacing.lg,
+  scrollKeyboardOpen: {
+    justifyContent: "flex-start",
+    paddingTop: spacing.xl,
+    paddingBottom: spacing.xl * 2,
   },
-  themeBtn: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 6,
-    paddingHorizontal: spacing.sm + 4,
-    paddingVertical: 6,
-    borderRadius: 8,
-    borderWidth: StyleSheet.hairlineWidth,
+  container: {
+    width: "100%",
+    maxWidth: 420,
+    alignSelf: "center",
   },
   header: {
+    alignItems: "center",
     marginBottom: spacing.lg,
   },
-  brandRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: spacing.sm + 4,
-  },
   logo: {
-    width: 40,
-    height: 40,
-    borderRadius: 10,
+    width: 48,
+    height: 48,
+    borderRadius: 12,
+    marginBottom: spacing.sm + 2,
+  },
+  title: {
+    textAlign: "center",
+  },
+  subtitle: {
+    marginTop: 4,
+    textAlign: "center",
   },
   card: {
     padding: spacing.lg,

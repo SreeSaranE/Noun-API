@@ -35,7 +35,6 @@ export const palettes = {
 
 export type Colors = { [K in keyof (typeof palettes)["light"]]: string };
 export type ColorScheme = "light" | "dark";
-export type ThemePreference = "system" | "light" | "dark";
 
 export const spacing = { xs: 4, sm: 8, md: 16, lg: 24, xl: 32 } as const;
 

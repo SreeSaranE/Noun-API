@@ -1,7 +1,5 @@
 import React, { useCallback, useEffect, useState } from "react";
 import {
-  ActivityIndicator,
-  Alert,
   Modal,
   Pressable,
   RefreshControl,
@@ -10,22 +8,21 @@ import {
   Text,
   View,
 } from "react-native";
-import { useRouter } from "expo-router";
-import { SafeAreaView } from "react-native-safe-area-context";
 import { apiRequest } from "../../api/client";
 import { ModelItem, ProviderItem } from "../../api/types";
 import { Button } from "../../components/ui/Button";
-import { Card } from "../../components/ui/Card";
+import { Card, SectionLabel } from "../../components/ui/Card";
 import { EmptyState } from "../../components/ui/EmptyState";
 import { Input } from "../../components/ui/Input";
-import { ScreenHeader } from "../../components/ui/ScreenHeader";
+import { SectionError, SkeletonListCard } from "../../components/ui/Skeleton";
 import { StatusBadge } from "../../components/ui/StatusBadge";
+import { useTopBarConfig } from "../../context/TopBarContext";
 import { useToast } from "../../context/ToastContext";
 import { useTheme } from "../../theme/ThemeContext";
 import { radius, spacing, type } from "../../theme/tokens";
+import { confirmAction } from "../../utils/confirm";
 
 export default function ModelsScreen() {
-  const router = useRouter();
   const { colors } = useTheme();
   const { pushToast } = useToast();
 
@@ -33,6 +30,7 @@ export default function ModelsScreen() {
   const [models, setModels] = useState<ModelItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
   const [addOpen, setAddOpen] = useState(false);
   const [providerId, setProviderId] = useState("");
@@ -42,6 +40,7 @@ export default function ModelsScreen() {
 
   const loadData = useCallback(async () => {
     try {
+      setError(null);
       const [p, m] = await Promise.all([
         apiRequest<ProviderItem[]>("/api/admin/providers"),
         apiRequest<ModelItem[]>("/api/admin/models"),
@@ -50,7 +49,9 @@ export default function ModelsScreen() {
       setModels(m);
       if (p.length > 0) setProviderId((prev) => prev || p[0].id);
     } catch (err: any) {
-      pushToast(err.message || "Failed to load models", "error");
+      const msg = err.message || "Failed to load models";
+      setError(msg);
+      pushToast(msg, "error");
     } finally {
       setLoading(false);
     }
@@ -106,67 +107,64 @@ export default function ModelsScreen() {
   }
 
   function confirmDelete(m: ModelItem) {
-    Alert.alert("Delete Model", `Delete "${m.alias || m.upstream_name}"?`, [
-      { text: "Cancel", style: "cancel" },
-      {
-        text: "Delete",
-        style: "destructive",
-        onPress: async () => {
-          try {
-            await apiRequest(`/api/admin/models/${m.id}`, { method: "DELETE" });
-            pushToast("Model deleted", "info");
-            loadData();
-          } catch (err: any) {
-            pushToast(err.message || "Failed to delete model", "error");
-          }
-        },
-      },
-    ]);
+    confirmAction("Delete Model", `Delete "${m.alias || m.upstream_name}"?`, async () => {
+      try {
+        await apiRequest(`/api/admin/models/${m.id}`, { method: "DELETE" });
+        pushToast("Model deleted", "info");
+        loadData();
+      } catch (err: any) {
+        pushToast(err.message || "Failed to delete model", "error");
+      }
+    });
   }
 
   const provMap = Object.fromEntries(providers.map((p) => [p.id, p.name]));
 
+  useTopBarConfig(
+    () => ({
+      title: "Models",
+      actions: [
+        {
+          key: "add-model",
+          label: "Add",
+          disabled: providers.length === 0,
+          onPress: () => setAddOpen(true),
+        },
+      ],
+    }),
+    [providers.length]
+  );
+
   return (
-    <SafeAreaView style={[styles.safe, { backgroundColor: colors.grouped }]} edges={["top"]}>
-      <ScreenHeader
-        title="Models"
-        onBack={() => router.back()}
-        right={
-          <Button
-            title="Add"
-            size="sm"
-            disabled={providers.length === 0}
-            onPress={() => setAddOpen(true)}
+    <View style={[styles.safe, { backgroundColor: colors.grouped }]}>
+      <ScrollView
+        contentContainerStyle={styles.scroll}
+        showsVerticalScrollIndicator={false}
+        refreshControl={
+          <RefreshControl
+            refreshing={refreshing}
+            onRefresh={onRefresh}
+            tintColor={colors.textSecondary}
           />
         }
-      />
-
-      {loading ? (
-        <View style={styles.center}>
-          <ActivityIndicator size="small" color={colors.textSecondary} />
-        </View>
-      ) : models.length === 0 ? (
-        <EmptyState
-          title="No models registered"
-          description={
-            providers.length === 0
-              ? "Add a provider first before registering models."
-              : "Register an upstream model and optional alias."
-          }
-          actionLabel={providers.length > 0 ? "Register Model" : undefined}
-          onAction={providers.length > 0 ? () => setAddOpen(true) : undefined}
-        />
-      ) : (
-        <ScrollView
-          contentContainerStyle={styles.scroll}
-          refreshControl={
-            <RefreshControl
-              refreshing={refreshing}
-              onRefresh={onRefresh}
-              tintColor={colors.textSecondary}
-            />
-          }
-        >
+      >
+        <SectionLabel>Registered Models</SectionLabel>
+        {loading && models.length === 0 ? (
+          <SkeletonListCard rows={3} />
+        ) : error && models.length === 0 ? (
+          <SectionError message={error} onRetry={loadData} />
+        ) : models.length === 0 ? (
+          <EmptyState
+            title="No models registered"
+            description={
+              providers.length === 0
+                ? "Add a provider first before registering models."
+                : "Register an upstream model and optional alias."
+            }
+            actionLabel={providers.length > 0 ? "Register Model" : undefined}
+            onAction={providers.length > 0 ? () => setAddOpen(true) : undefined}
+          />
+        ) : (
           <View style={styles.list}>
             {models.map((m) => (
               <Card key={m.id} style={styles.card}>
@@ -198,8 +196,8 @@ export default function ModelsScreen() {
               </Card>
             ))}
           </View>
-        </ScrollView>
-      )}
+        )}
+      </ScrollView>
 
       <Modal
         visible={addOpen}
@@ -281,7 +279,7 @@ export default function ModelsScreen() {
           </Pressable>
         </Pressable>
       </Modal>
-    </SafeAreaView>
+    </View>
   );
 }
 

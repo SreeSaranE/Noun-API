@@ -1,11 +1,14 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from "react";
 import {
+  ApiError,
   apiRequest,
   getStoredServerUrl,
   getStoredToken,
+  getStoredUser,
   onUnauthorized,
   setStoredServerUrl,
   setStoredToken,
+  setStoredUser,
 } from "../api/client";
 import { AdminUser } from "../api/types";
 
@@ -29,7 +32,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    return onUnauthorized(() => setUser(null));
+    return onUnauthorized(() => {
+      setStoredUser(null).catch(() => undefined);
+      setUser(null);
+    });
   }, []);
 
   useEffect(() => {
@@ -37,19 +43,34 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       try {
         const url = await getStoredServerUrl();
         setServerUrl(url);
-        const token = await getStoredToken();
+        const [token, cachedUser] = await Promise.all([
+          getStoredToken(),
+          getStoredUser<AdminUser>(),
+        ]);
+        if (token && cachedUser) {
+          setUser(cachedUser);
+          setLoading(false);
+        }
+
         const status = await apiRequest<{ setup_required: boolean }>(
           "/api/admin/auth/status",
           {},
           url
         );
         setSetupRequired(status.setup_required);
-        if (!status.setup_required && token) {
+        if (status.setup_required) {
+          await setStoredToken(null);
+          setUser(null);
+        } else if (token) {
           const me = await apiRequest<AdminUser>("/api/admin/auth/me", {}, url);
+          await setStoredUser(me);
           setUser(me);
         }
-      } catch {
-        setUser(null);
+      } catch (err) {
+        if (err instanceof ApiError && err.status === 401) {
+          await setStoredToken(null);
+          setUser(null);
+        }
       } finally {
         setLoading(false);
       }
@@ -78,6 +99,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       clean
     );
     await setStoredToken(res.access_token);
+    await setStoredUser(res.user);
     setUser(res.user);
     setSetupRequired(false);
   }, []);
@@ -91,12 +113,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       clean
     );
     await setStoredToken(res.access_token);
+    await setStoredUser(res.user);
     setUser(res.user);
     setSetupRequired(false);
   }, []);
 
   const logout = useCallback(async () => {
     await setStoredToken(null);
+    await setStoredUser(null);
     setUser(null);
   }, []);
 

@@ -1,21 +1,19 @@
-import React, { useEffect, useState } from "react";
-import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
-import { useRouter } from "expo-router";
-import { SafeAreaView } from "react-native-safe-area-context";
+import React, { useCallback, useEffect, useState } from "react";
+import { ScrollView, StyleSheet, Text, View } from "react-native";
 import { apiRequest } from "../../api/client";
 import { GlobalSettings } from "../../api/types";
 import { Button } from "../../components/ui/Button";
-import { Card, NavRow, SectionLabel, SwitchRow } from "../../components/ui/Card";
+import { Card, SectionLabel, SwitchRow } from "../../components/ui/Card";
 import { Input } from "../../components/ui/Input";
-import { ScreenHeader } from "../../components/ui/ScreenHeader";
+import { SectionError, SkeletonListCard } from "../../components/ui/Skeleton";
 import { useAuth } from "../../context/AuthContext";
+import { useTopBarConfig } from "../../context/TopBarContext";
 import { useToast } from "../../context/ToastContext";
 import { useTheme } from "../../theme/ThemeContext";
-import { ThemePreference, radius, spacing, type } from "../../theme/tokens";
+import { spacing, type } from "../../theme/tokens";
 
 export default function SettingsScreen() {
-  const router = useRouter();
-  const { colors, preference, setPreference } = useTheme();
+  const { colors } = useTheme();
   const { user, serverUrl, logout } = useAuth();
   const { pushToast } = useToast();
 
@@ -25,13 +23,29 @@ export default function SettingsScreen() {
     gateway_default_timeout_seconds: 60,
     gateway_default_cooldown_seconds: 60,
   });
+  const [loadingSettings, setLoadingSettings] = useState(true);
+  const [loaded, setLoaded] = useState(false);
+  const [settingsError, setSettingsError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
-  useEffect(() => {
-    apiRequest<GlobalSettings>("/api/admin/settings")
-      .then(setSettings)
-      .catch((err) => pushToast(err.message || "Failed to load settings", "error"));
+  const loadSettings = useCallback(async () => {
+    try {
+      setSettingsError(null);
+      const data = await apiRequest<GlobalSettings>("/api/admin/settings");
+      setSettings(data);
+      setLoaded(true);
+    } catch (err: any) {
+      const msg = err.message || "Failed to load settings";
+      setSettingsError(msg);
+      pushToast(msg, "error");
+    } finally {
+      setLoadingSettings(false);
+    }
   }, [pushToast]);
+
+  useEffect(() => {
+    loadSettings();
+  }, [loadSettings]);
 
   async function saveGatewaySettings() {
     setSaving(true);
@@ -49,29 +63,19 @@ export default function SettingsScreen() {
     }
   }
 
+  useTopBarConfig(() => ({ title: "Settings" }), []);
+
   return (
-    <SafeAreaView style={[styles.safe, { backgroundColor: colors.grouped }]} edges={["top"]}>
-      <ScreenHeader title="Settings" onBack={() => router.back()} />
+    <View style={[styles.safe, { backgroundColor: colors.grouped }]}>
 
-      <ScrollView contentContainerStyle={styles.scroll}>
-        <SectionLabel>Configuration</SectionLabel>
-        <Card divided>
-          <NavRow
-            icon="cube-outline"
-            title="Models"
-            subtitle="Manage upstream models and aliases"
-            onPress={() => router.push("/models")}
-          />
-          <NavRow
-            icon="git-branch-outline"
-            title="Routing Policies"
-            subtitle="Pattern matching and retry budgets"
-            onPress={() => router.push("/routing")}
-          />
-        </Card>
-
+      <ScrollView contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false}>
         <SectionLabel>Gateway Defaults</SectionLabel>
-        <Card>
+        {loadingSettings && !loaded ? (
+          <SkeletonListCard rows={3} />
+        ) : settingsError && !loaded ? (
+          <SectionError message={settingsError} onRetry={loadSettings} />
+        ) : (
+          <Card>
           <SwitchRow
             icon="document-text-outline"
             title="Log Request Content"
@@ -112,42 +116,8 @@ export default function SettingsScreen() {
             />
             <Button title="Save Settings" loading={saving} onPress={saveGatewaySettings} />
           </View>
-        </Card>
-
-        <SectionLabel>Appearance</SectionLabel>
-        <Card style={styles.themeCard}>
-          <View style={styles.themeRow}>
-            {(["system", "light", "dark"] as ThemePreference[]).map((opt) => {
-              const active = preference === opt;
-              return (
-                <Pressable
-                  key={opt}
-                  onPress={() => setPreference(opt)}
-                  style={[
-                    styles.themeChip,
-                    {
-                      backgroundColor: active ? colors.surface : "transparent",
-                      borderColor: active ? colors.accent : colors.separator,
-                    },
-                  ]}
-                >
-                  <Text
-                    style={[
-                      type.caption,
-                      {
-                        color: active ? colors.accent : colors.textSecondary,
-                        fontWeight: "600",
-                        textTransform: "capitalize",
-                      },
-                    ]}
-                  >
-                    {opt}
-                  </Text>
-                </Pressable>
-              );
-            })}
-          </View>
-        </Card>
+          </Card>
+        )}
 
         <SectionLabel>Account</SectionLabel>
         <Card style={styles.accountCard}>
@@ -163,7 +133,7 @@ export default function SettingsScreen() {
           />
         </Card>
       </ScrollView>
-    </SafeAreaView>
+    </View>
   );
 }
 
@@ -174,15 +144,6 @@ const styles = StyleSheet.create({
     padding: spacing.md,
     gap: spacing.md,
     borderTopWidth: StyleSheet.hairlineWidth,
-  },
-  themeCard: { padding: spacing.md },
-  themeRow: { flexDirection: "row", gap: spacing.sm },
-  themeChip: {
-    flex: 1,
-    alignItems: "center",
-    paddingVertical: spacing.sm + 2,
-    borderRadius: radius.sm,
-    borderWidth: 1,
   },
   accountCard: { padding: spacing.md, gap: spacing.xs + 2 },
 });
