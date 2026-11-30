@@ -130,7 +130,6 @@ export default function ModelsScreen() {
     <SafeAreaView style={[styles.safe, { backgroundColor: colors.grouped }]} edges={["top"]}>
       <ScreenHeader
         title="Models"
-        onBack={() => router.back()}
         right={
           <Button
             title="Add"
@@ -159,6 +158,7 @@ export default function ModelsScreen() {
       ) : (
         <ScrollView
           contentContainerStyle={styles.scroll}
+          showsVerticalScrollIndicator={false}
           refreshControl={
             <RefreshControl
               refreshing={refreshing}

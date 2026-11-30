@@ -167,6 +167,7 @@ export default function LogsScreen() {
         <FlatList
           data={logs}
           keyExtractor={(item) => item.id}
+          showsVerticalScrollIndicator={false}
           refreshControl={
             <RefreshControl
               refreshing={refreshing}

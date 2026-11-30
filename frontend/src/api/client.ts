@@ -1,18 +1,73 @@
-export const API_BASE_URL =
-  import.meta.env.VITE_API_BASE_URL?.replace(/\/$/, "") || "http://localhost:8000";
+export const DEFAULT_BACKEND_URL =
+  import.meta.env.VITE_API_BASE_URL?.replace(/\/$/, "") ||
+  "https://api-manager-backend-z571.onrender.com";
 
+const BACKEND_URL_STORAGE_KEY = "noun_api_backend_url";
 const TOKEN_STORAGE_KEY = "api_manager_admin_token";
+const USER_STORAGE_KEY = "api_manager_admin_user";
+
+export function getBackendUrl(): string {
+  return localStorage.getItem(BACKEND_URL_STORAGE_KEY)?.replace(/\/$/, "") || DEFAULT_BACKEND_URL;
+}
+
+export let API_BASE_URL = getBackendUrl();
+
+export function setBackendUrl(url: string | null): void {
+  const cleaned = url?.trim().replace(/\/$/, "") || "";
+  if (cleaned) {
+    localStorage.setItem(BACKEND_URL_STORAGE_KEY, cleaned);
+  } else {
+    localStorage.removeItem(BACKEND_URL_STORAGE_KEY);
+  }
+  API_BASE_URL = getBackendUrl();
+}
+
+export async function checkBackendAvailable(url?: string, timeoutMs = 8000): Promise<boolean> {
+  const target = (url ?? getBackendUrl()).trim().replace(/\/$/, "");
+  if (!target) return false;
+  const controller = new AbortController();
+  const timer = window.setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetch(`${target}/health`, {
+      method: "GET",
+      signal: controller.signal,
+    });
+    return res.ok;
+  } catch {
+    return false;
+  } finally {
+    window.clearTimeout(timer);
+  }
+}
 
 export function getStoredToken(): string | null {
-  return sessionStorage.getItem(TOKEN_STORAGE_KEY);
+  return localStorage.getItem(TOKEN_STORAGE_KEY);
 }
 
 export function setStoredToken(token: string | null): void {
-  localStorage.removeItem(TOKEN_STORAGE_KEY);
+  sessionStorage.removeItem(TOKEN_STORAGE_KEY);
   if (token) {
-    sessionStorage.setItem(TOKEN_STORAGE_KEY, token);
+    localStorage.setItem(TOKEN_STORAGE_KEY, token);
   } else {
-    sessionStorage.removeItem(TOKEN_STORAGE_KEY);
+    localStorage.removeItem(TOKEN_STORAGE_KEY);
+    localStorage.removeItem(USER_STORAGE_KEY);
+  }
+}
+
+export function getStoredUser<T>(): T | null {
+  try {
+    const raw = localStorage.getItem(USER_STORAGE_KEY);
+    return raw ? (JSON.parse(raw) as T) : null;
+  } catch {
+    return null;
+  }
+}
+
+export function setStoredUser<T>(user: T | null): void {
+  if (user) {
+    localStorage.setItem(USER_STORAGE_KEY, JSON.stringify(user));
+  } else {
+    localStorage.removeItem(USER_STORAGE_KEY);
   }
 }
 
@@ -37,7 +92,7 @@ export async function apiRequest<T>(
     headers.set("Authorization", `Bearer ${token}`);
   }
 
-  const res = await fetch(`${API_BASE_URL}${path}`, {
+  const res = await fetch(`${getBackendUrl()}${path}`, {
     ...options,
     headers,
   });

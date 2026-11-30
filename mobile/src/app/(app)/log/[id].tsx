@@ -51,7 +51,7 @@ export default function LogDetailScreen() {
       ) : !detail ? (
         <EmptyState title="Log not found" actionLabel="Go Back" onAction={() => router.back()} />
       ) : (
-        <ScrollView contentContainerStyle={styles.scroll}>
+        <ScrollView contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false}>
           <Card style={styles.summaryCard}>
             <View style={styles.topRow}>
               <StatusBadge status={detail.status} />

@@ -121,7 +121,6 @@ export default function RoutingScreen() {
     <SafeAreaView style={[styles.safe, { backgroundColor: colors.grouped }]} edges={["top"]}>
       <ScreenHeader
         title="Routing Policies"
-        onBack={() => router.back()}
         right={
           <Button
             title="Add"
@@ -150,6 +149,7 @@ export default function RoutingScreen() {
       ) : (
         <ScrollView
           contentContainerStyle={styles.scroll}
+          showsVerticalScrollIndicator={false}
           refreshControl={
             <RefreshControl
               refreshing={refreshing}

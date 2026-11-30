@@ -2,9 +2,13 @@ import * as SecureStore from "expo-secure-store";
 import { Platform } from "react-native";
 
 const TOKEN_KEY = "noun_api_admin_token";
+const USER_KEY = "noun_api_admin_user";
 const SERVER_URL_KEY = "noun_api_server_url";
-const DEFAULT_API_URL =
-  (process.env.EXPO_PUBLIC_API_URL || "http://localhost:8000").replace(/\/+$/, "");
+export const DEFAULT_API_URL =
+  (process.env.EXPO_PUBLIC_API_URL || "https://api-manager-backend-z571.onrender.com").replace(
+    /\/+$/,
+    ""
+  );
 
 let memoryBaseUrl: string | null = null;
 let memoryToken: string | null = null;
@@ -22,7 +26,7 @@ function notifyUnauthorized(): void {
 async function getSecureItem(key: string): Promise<string | null> {
   if (Platform.OS === "web") {
     try {
-      return sessionStorage.getItem(key);
+      return localStorage.getItem(key);
     } catch {
       return null;
     }
@@ -33,8 +37,8 @@ async function getSecureItem(key: string): Promise<string | null> {
 async function setSecureItem(key: string, value: string | null): Promise<void> {
   if (Platform.OS === "web") {
     try {
-      if (value === null) sessionStorage.removeItem(key);
-      else sessionStorage.setItem(key, value);
+      if (value === null) localStorage.removeItem(key);
+      else localStorage.setItem(key, value);
     } catch {
       // ignore storage errors on web
     }
@@ -56,6 +60,41 @@ export async function getStoredToken(): Promise<string | null> {
 export async function setStoredToken(token: string | null): Promise<void> {
   memoryToken = token;
   await setSecureItem(TOKEN_KEY, token);
+  if (token === null) {
+    await setSecureItem(USER_KEY, null);
+  }
+}
+
+export async function getStoredUser<T>(): Promise<T | null> {
+  try {
+    const raw = await getSecureItem(USER_KEY);
+    return raw ? (JSON.parse(raw) as T) : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function setStoredUser<T>(user: T | null): Promise<void> {
+  await setSecureItem(USER_KEY, user ? JSON.stringify(user) : null);
+}
+
+export async function checkServerAvailable(url?: string, timeoutMs = 8000): Promise<boolean> {
+  const target = (url || (await getStoredServerUrl())).trim().replace(/\/+$/, "");
+  if (!/^https?:\/\/.+/i.test(target)) return false;
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetch(`${target}/health`, {
+      method: "GET",
+      signal: controller.signal,
+    });
+    return res.ok;
+  } catch {
+    return false;
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 export async function getStoredServerUrl(): Promise<string> {

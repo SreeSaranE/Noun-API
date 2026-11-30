@@ -111,21 +111,6 @@ export default function OverviewScreen() {
       <ScreenHeader
         title="Overview"
         subtitle="Usage, tokens, and rate limits"
-        left={
-          <Image
-            source={require("../../../../assets/icon.png")}
-            style={styles.headerLogo}
-          />
-        }
-        right={
-          <Pressable
-            onPress={() => router.push("/settings")}
-            accessibilityLabel="Open settings"
-            style={({ pressed }) => [styles.gearBtn, { opacity: pressed ? 0.6 : 1 }]}
-          >
-            <Ionicons name="settings-outline" size={22} color={colors.text} />
-          </Pressable>
-        }
       />
 
       {loading ? (
@@ -142,6 +127,7 @@ export default function OverviewScreen() {
       ) : (
         <ScrollView
           contentContainerStyle={styles.scroll}
+          showsVerticalScrollIndicator={false}
           refreshControl={
             <RefreshControl
               refreshing={refreshing}
