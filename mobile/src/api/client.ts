@@ -85,7 +85,7 @@ export async function checkServerAvailable(url?: string, timeoutMs = 8000): Prom
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    const res = await fetch(`${target}/health`, {
+    const res = await fetch(`${target}/api/admin/auth/status`, {
       method: "GET",
       signal: controller.signal,
     });
