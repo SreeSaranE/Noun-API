@@ -71,6 +71,28 @@ def _to_response(r: RoutingPolicy) -> RoutingPolicyResponse:
     )
 
 
+async def _validate_fallback_providers(
+    db: AsyncSession, fallback_provider_ids: list[str] | None
+) -> None:
+    if not fallback_provider_ids:
+        return
+    found = set(
+        (
+            await db.execute(
+                select(Provider.id).where(Provider.id.in_(fallback_provider_ids))
+            )
+        )
+        .scalars()
+        .all()
+    )
+    for fb_id in fallback_provider_ids:
+        if fb_id not in found:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=f"Fallback provider '{fb_id}' not found",
+            )
+
+
 @router.get("", response_model=list[RoutingPolicyResponse])
 async def list_routing_policies(
     _: User = Depends(get_current_admin),
@@ -98,6 +120,8 @@ async def create_routing_policy(
             status_code=status.HTTP_409_CONFLICT,
             detail=f"Routing policy '{body.name}' already exists",
         )
+
+    await _validate_fallback_providers(db, body.fallback_provider_ids)
 
     policy = RoutingPolicy(
         name=body.name,
@@ -127,12 +151,28 @@ async def update_routing_policy(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Routing policy not found")
 
     if body.name is not None:
+        existing_name = await db.execute(
+            select(RoutingPolicy).where(
+                RoutingPolicy.name == body.name, RoutingPolicy.id != policy_id
+            )
+        )
+        if existing_name.scalar_one_or_none() is not None:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=f"Routing policy '{body.name}' already exists",
+            )
         policy.name = body.name
     if body.model_pattern is not None:
         policy.model_pattern = body.model_pattern
     if body.primary_provider_id is not None:
+        provider = await db.get(Provider, body.primary_provider_id)
+        if provider is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND, detail="Primary provider not found"
+            )
         policy.primary_provider_id = body.primary_provider_id
     if "fallback_provider_ids" in body.model_fields_set:
+        await _validate_fallback_providers(db, body.fallback_provider_ids)
         policy.fallback_provider_ids = body.fallback_provider_ids
     if "strategy_override" in body.model_fields_set:
         policy.strategy_override = body.strategy_override

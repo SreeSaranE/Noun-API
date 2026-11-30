@@ -1,5 +1,12 @@
 import React, { createContext, useContext, useEffect, useState } from "react";
-import { apiRequest, getStoredToken, setStoredToken } from "../api/client";
+import {
+  ApiError,
+  apiRequest,
+  getStoredToken,
+  getStoredUser,
+  setStoredToken,
+  setStoredUser,
+} from "../api/client";
 
 export interface AdminUser {
   id: string;
@@ -14,33 +21,56 @@ interface AuthContextValue {
   loading: boolean;
   login: (email: string, password: string) => Promise<void>;
   setup: (email: string, password: string) => Promise<void>;
+  refreshStatus: () => Promise<boolean>;
   logout: () => void;
 }
 
 const AuthContext = createContext<AuthContextValue | null>(null);
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
-  const [user, setUser] = useState<AdminUser | null>(null);
+  const hasSavedAuth = Boolean(getStoredToken() && getStoredUser<AdminUser>());
+  const [user, setUser] = useState<AdminUser | null>(() =>
+    getStoredToken() ? getStoredUser<AdminUser>() : null
+  );
   const [setupRequired, setSetupRequired] = useState(false);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(!hasSavedAuth);
 
   useEffect(() => {
-    const handleUnauthorized = () => setUser(null);
+    const handleUnauthorized = () => {
+      setStoredToken(null);
+      setStoredUser(null);
+      setUser(null);
+    };
     window.addEventListener("auth:unauthorized", handleUnauthorized);
     return () => window.removeEventListener("auth:unauthorized", handleUnauthorized);
   }, []);
+
+  async function refreshStatus(): Promise<boolean> {
+    const status = await apiRequest<{ setup_required: boolean }>("/api/admin/auth/status");
+    setSetupRequired(status.setup_required);
+    return status.setup_required;
+  }
 
   useEffect(() => {
     async function init() {
       try {
         const status = await apiRequest<{ setup_required: boolean }>("/api/admin/auth/status");
         setSetupRequired(status.setup_required);
-        if (!status.setup_required && getStoredToken()) {
+        if (status.setup_required) {
+          setStoredToken(null);
+          setStoredUser(null);
+          setUser(null);
+        } else if (getStoredToken()) {
           const me = await apiRequest<AdminUser>("/api/admin/auth/me");
+          setStoredUser(me);
           setUser(me);
         }
-      } catch {
-        setStoredToken(null);
+      } catch (err) {
+        if (err instanceof ApiError && err.status === 401) {
+          setStoredToken(null);
+          setStoredUser(null);
+          setUser(null);
+        }
       } finally {
         setLoading(false);
       }
@@ -54,6 +84,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       { method: "POST", body: JSON.stringify({ email, password }) }
     );
     setStoredToken(res.access_token);
+    setStoredUser(res.user);
     setUser(res.user);
     setSetupRequired(false);
   }
@@ -64,17 +95,21 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       { method: "POST", body: JSON.stringify({ email, password }) }
     );
     setStoredToken(res.access_token);
+    setStoredUser(res.user);
     setUser(res.user);
     setSetupRequired(false);
   }
 
   function logout() {
     setStoredToken(null);
+    setStoredUser(null);
     setUser(null);
   }
 
   return (
-    <AuthContext.Provider value={{ user, setupRequired, loading, login, setup, logout }}>
+    <AuthContext.Provider
+      value={{ user, setupRequired, loading, login, setup, refreshStatus, logout }}
+    >
       {children}
     </AuthContext.Provider>
   );
