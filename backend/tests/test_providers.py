@@ -129,7 +129,7 @@ async def test_provider_and_key_management_crud_and_masking(client: AsyncClient)
     p_res = await client.post(
         "/api/admin/providers",
         headers=headers,
-        json={"name": "Google AI Studio", "slug": "google-ai", "adapter_type": "gemini"},
+        json={"name": "Google AI Studio", "adapter_type": "gemini"},
     )
     assert p_res.status_code == 201
     provider_id = p_res.json()["id"]
@@ -194,7 +194,6 @@ async def test_provider_rejects_ssrf_base_urls(client: AsyncClient):
             headers=headers,
             json={
                 "name": f"Bad Provider {i}",
-                "slug": f"bad-prov-{i}",
                 "adapter_type": "nvidia_nim",
                 "base_url": bad_url,
             },
@@ -207,7 +206,6 @@ async def test_provider_rejects_ssrf_base_urls(client: AsyncClient):
         headers=headers,
         json={
             "name": "Safe Provider",
-            "slug": "safe-prov",
             "adapter_type": "nvidia_nim",
             "base_url": "https://integrate.api.nvidia.com/v1",
         },

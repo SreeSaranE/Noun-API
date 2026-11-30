@@ -1,7 +1,7 @@
 import json
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, status
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy import select
@@ -11,6 +11,7 @@ from app.db.base import utc_now
 from app.db.models import Application, Model, Provider, RequestLog
 from app.db.session import get_db
 from app.gateway.auth import authenticate_application, touch_app_and_key_if_due
+from app.gateway.cache import is_cache_hit, models_cache
 from app.gateway.executor import execute_chat_completion, prepare_stream_and_execute
 from app.gateway.rate_limit import enforce_daily_quotas, rate_limiter
 from app.gateway.resolver import resolve_route
@@ -56,31 +57,59 @@ async def list_available_models(
     db: AsyncSession = Depends(get_db),
 ) -> dict[str, Any]:
     """OpenAI-compatible model listing scoped to the authenticated application."""
-    stmt = (
-        select(Model, Provider)
-        .join(Provider, Model.provider_id == Provider.id)
-        .where(Model.is_enabled.is_(True), Provider.is_enabled.is_(True))
-    )
-    rows = (await db.execute(stmt)).all()
+    cached = models_cache.get("enabled_models")
+    if is_cache_hit(cached):
+        entries = cached
+    else:
+        stmt = (
+            select(
+                Model.alias,
+                Model.upstream_name,
+                Model.context_limit,
+                Model.supports_streaming,
+                Model.supports_multimodal,
+                Provider.id.label("provider_id"),
+                Provider.name.label("provider_name"),
+            )
+            .join(Provider, Model.provider_id == Provider.id)
+            .where(Model.is_enabled.is_(True), Provider.is_enabled.is_(True))
+        )
+        rows = (await db.execute(stmt)).all()
+        entries = [
+            {
+                "alias": r.alias,
+                "upstream_name": r.upstream_name,
+                "context_limit": r.context_limit,
+                "supports_streaming": r.supports_streaming,
+                "supports_multimodal": r.supports_multimodal,
+                "provider_id": r.provider_id,
+                "provider_name": r.provider_name,
+            }
+            for r in rows
+        ]
+        models_cache.set("enabled_models", entries)
+
     data = []
-    for model, provider in rows:
+    for entry in entries:
         if app.allowed_providers and (
-            provider.id not in app.allowed_providers and provider.slug not in app.allowed_providers
+            entry["provider_id"] not in app.allowed_providers
+            and entry["provider_name"] not in app.allowed_providers
         ):
             continue
-        model_id = model.alias or f"{provider.slug}/{model.upstream_name}"
+        model_id = entry["alias"] or f"{entry['provider_name']}/{entry['upstream_name']}"
         if app.allowed_models and (
-            model_id not in app.allowed_models and model.upstream_name not in app.allowed_models
+            model_id not in app.allowed_models
+            and entry["upstream_name"] not in app.allowed_models
         ):
             continue
         data.append(
             {
                 "id": model_id,
                 "object": "model",
-                "owned_by": provider.slug,
-                "context_limit": model.context_limit,
-                "supports_streaming": model.supports_streaming,
-                "supports_multimodal": model.supports_multimodal,
+                "owned_by": entry["provider_name"],
+                "context_limit": entry["context_limit"],
+                "supports_streaming": entry["supports_streaming"],
+                "supports_multimodal": entry["supports_multimodal"],
             }
         )
     return {"object": "list", "data": data}
@@ -117,6 +146,7 @@ async def _log_gateway_rejection(
 @router.post("/chat/completions")
 async def chat_completions(
     body: ChatCompletionRequest,
+    background_tasks: BackgroundTasks,
     app: Application = Depends(authenticate_application),
     db: AsyncSession = Depends(get_db),
 ):
@@ -172,4 +202,6 @@ async def chat_completions(
         )
 
     async with rate_limiter.concurrency_slot(app.id, app.max_concurrent):
-        return await execute_chat_completion(route, app, body.model, payload, db)
+        return await execute_chat_completion(
+            route, app, body.model, payload, db, background_tasks=background_tasks
+        )

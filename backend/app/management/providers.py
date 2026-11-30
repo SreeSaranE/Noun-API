@@ -45,7 +45,6 @@ def _validate_optional_base_url(value: str | None) -> str | None:
 
 class ProviderCreateRequest(BaseModel):
     name: str = Field(min_length=1, max_length=100)
-    slug: str = Field(min_length=1, max_length=64, pattern=r"^[a-z0-9-]+$")
     adapter_type: Literal["gemini", "nvidia_nim"]
     base_url: str | None = Field(default=None, max_length=512)
     key_selection_strategy: StrategyType = "round_robin"
@@ -73,7 +72,6 @@ class ProviderUpdateRequest(BaseModel):
 class ProviderResponse(BaseModel):
     id: str
     name: str
-    slug: str
     adapter_type: str
     base_url: str
     key_selection_strategy: str
@@ -132,7 +130,6 @@ def _provider_to_response(p: Provider) -> ProviderResponse:
     return ProviderResponse(
         id=p.id,
         name=p.name,
-        slug=p.slug,
         adapter_type=p.adapter_type,
         base_url=p.base_url,
         key_selection_strategy=p.key_selection_strategy,
@@ -187,17 +184,16 @@ async def create_provider(
     _: User = Depends(get_current_admin),
     db: AsyncSession = Depends(get_db),
 ) -> ProviderResponse:
-    existing = await db.execute(select(Provider).where(Provider.slug == body.slug))
+    existing = await db.execute(select(Provider).where(Provider.name == body.name))
     if existing.scalar_one_or_none() is not None:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
-            detail=f"Provider with slug '{body.slug}' already exists",
+            detail=f"Provider '{body.name}' already exists",
         )
 
     adapter = get_provider_adapter(body.adapter_type)
     provider = Provider(
         name=body.name,
-        slug=body.slug,
         adapter_type=body.adapter_type,
         base_url=body.base_url or adapter.default_base_url,
         key_selection_strategy=body.key_selection_strategy,
@@ -220,7 +216,15 @@ async def update_provider(
     if provider is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Provider not found")
 
-    if body.name is not None:
+    if body.name is not None and body.name != provider.name:
+        existing = await db.execute(
+            select(Provider).where(Provider.name == body.name, Provider.id != provider_id)
+        )
+        if existing.scalar_one_or_none() is not None:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=f"Provider '{body.name}' already exists",
+            )
         provider.name = body.name
     if body.base_url is not None:
         provider.base_url = body.base_url

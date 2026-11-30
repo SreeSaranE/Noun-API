@@ -1,5 +1,9 @@
 import { FormEvent, useEffect, useState } from "react";
 import { apiRequest } from "../api/client";
+import { Button } from "../components/ui/Button";
+import { Card } from "../components/ui/Card";
+import { FieldLabel, Input } from "../components/ui/Input";
+import { PageHeader } from "../components/ui/PageHeader";
 import { useToast } from "../context/ToastContext";
 
 interface GlobalSettings {
@@ -39,85 +43,81 @@ export function SettingsPage() {
   }
 
   return (
-    <div className="space-y-6 max-w-2xl">
-      <h1 className="text-2xl font-bold">Settings</h1>
+    <div className="max-w-2xl space-y-6">
+      <PageHeader
+        title="Settings"
+        subtitle="Global gateway defaults for logging, retries, timeouts, and cooldowns."
+      />
 
-      <form
-        onSubmit={handleSave}
-        className="space-y-4 rounded-xl border border-slate-200 bg-white p-6 dark:border-slate-800 dark:bg-slate-900"
-      >
-        <label className="flex items-center justify-between gap-4">
-          <div>
-            <div className="text-sm font-medium">Log Request & Response Content</div>
-            <div className="text-xs text-slate-400">
-              Disabled by default. Enable only for debugging non-sensitive traffic.
+      <Card className="p-6">
+        <form onSubmit={handleSave} className="space-y-5">
+          <label className="flex cursor-pointer items-center justify-between gap-4 border-b border-[var(--separator)] pb-4">
+            <div>
+              <div className="text-[15px] font-medium text-[var(--text)]">
+                Log Request & Response Content
+              </div>
+              <div className="text-[13px] text-[var(--text-secondary)]">
+                Disabled by default. Enable only for debugging non-sensitive traffic.
+              </div>
             </div>
+            <input
+              type="checkbox"
+              checked={settings.log_request_content}
+              onChange={(e) =>
+                setSettings({ ...settings, log_request_content: e.target.checked })
+              }
+              className="h-4 w-4 accent-[var(--accent)]"
+            />
+          </label>
+
+          <div>
+            <FieldLabel className="mb-1.5">Default Max Retries</FieldLabel>
+            <Input
+              type="number"
+              min={0}
+              max={10}
+              value={settings.gateway_max_retries}
+              onChange={(e) =>
+                setSettings({ ...settings, gateway_max_retries: Number(e.target.value) })
+              }
+            />
           </div>
-          <input
-            type="checkbox"
-            checked={settings.log_request_content}
-            onChange={(e) =>
-              setSettings({ ...settings, log_request_content: e.target.checked })
-            }
-            className="h-4 w-4"
-          />
-        </label>
 
-        <div>
-          <label className="block text-sm font-medium">Default Max Retries</label>
-          <input
-            type="number"
-            min={0}
-            max={10}
-            value={settings.gateway_max_retries}
-            onChange={(e) =>
-              setSettings({ ...settings, gateway_max_retries: Number(e.target.value) })
-            }
-            className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm"
-          />
-        </div>
+          <div>
+            <FieldLabel className="mb-1.5">Gateway Timeout (seconds)</FieldLabel>
+            <Input
+              type="number"
+              min={1}
+              max={300}
+              value={settings.gateway_default_timeout_seconds}
+              onChange={(e) =>
+                setSettings({
+                  ...settings,
+                  gateway_default_timeout_seconds: Number(e.target.value),
+                })
+              }
+            />
+          </div>
 
-        <div>
-          <label className="block text-sm font-medium">Gateway Timeout (seconds)</label>
-          <input
-            type="number"
-            min={1}
-            max={300}
-            value={settings.gateway_default_timeout_seconds}
-            onChange={(e) =>
-              setSettings({
-                ...settings,
-                gateway_default_timeout_seconds: Number(e.target.value),
-              })
-            }
-            className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm"
-          />
-        </div>
+          <div>
+            <FieldLabel className="mb-1.5">Default 429 Cooldown (seconds)</FieldLabel>
+            <Input
+              type="number"
+              min={5}
+              max={3600}
+              value={settings.gateway_default_cooldown_seconds}
+              onChange={(e) =>
+                setSettings({
+                  ...settings,
+                  gateway_default_cooldown_seconds: Number(e.target.value),
+                })
+              }
+            />
+          </div>
 
-        <div>
-          <label className="block text-sm font-medium">Default 429 Cooldown (seconds)</label>
-          <input
-            type="number"
-            min={5}
-            max={3600}
-            value={settings.gateway_default_cooldown_seconds}
-            onChange={(e) =>
-              setSettings({
-                ...settings,
-                gateway_default_cooldown_seconds: Number(e.target.value),
-              })
-            }
-            className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm"
-          />
-        </div>
-
-        <button
-          type="submit"
-          className="rounded-lg bg-indigo-600 px-5 py-2 text-sm font-semibold text-white hover:bg-indigo-500"
-        >
-          Save Settings
-        </button>
-      </form>
+          <Button type="submit">Save Settings</Button>
+        </form>
+      </Card>
     </div>
   );
 }

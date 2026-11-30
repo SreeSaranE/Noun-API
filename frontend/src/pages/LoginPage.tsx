@@ -1,9 +1,15 @@
 import { FormEvent, useState } from "react";
+import { Moon, Sun } from "lucide-react";
+import { Button } from "../components/ui/Button";
+import { Card } from "../components/ui/Card";
+import { FieldLabel, Input } from "../components/ui/Input";
 import { useAuth } from "../context/AuthContext";
+import { useTheme } from "../context/ThemeContext";
 import { useToast } from "../context/ToastContext";
 
 export function LoginPage() {
   const { setupRequired, login, setup } = useAuth();
+  const { dark, toggleTheme } = useTheme();
   const { pushToast } = useToast();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -28,10 +34,21 @@ export function LoginPage() {
   }
 
   return (
-    <div className="flex min-h-screen items-center justify-center bg-slate-950 p-4 text-slate-100">
-      <div className="w-full max-w-md rounded-2xl border border-slate-800 bg-slate-900 p-8 shadow-2xl">
-        <h1 className="text-2xl font-bold text-white">Noun API</h1>
-        <p className="mt-1 text-sm text-slate-400">
+    <div className="relative flex min-h-screen items-center justify-center bg-[var(--grouped)] p-4 text-[var(--text)]">
+      <button
+        type="button"
+        onClick={toggleTheme}
+        className="absolute right-4 top-4 inline-flex items-center gap-1.5 rounded-lg border border-[var(--separator)] bg-[var(--card)] px-3 py-1.5 text-[13px] font-medium text-[var(--text-secondary)] hover:bg-[var(--surface)] hover:text-[var(--text)] transition"
+      >
+        {dark ? <Sun className="h-3.5 w-3.5" /> : <Moon className="h-3.5 w-3.5" />}
+        {dark ? "Light" : "Dark"}
+      </button>
+
+      <Card className="w-full max-w-md p-8">
+        <h1 className="text-[28px] font-bold tracking-[-0.5px] text-[var(--text)]">
+          Noun API
+        </h1>
+        <p className="mt-1 text-[14px] text-[var(--text-secondary)]">
           {setupRequired
             ? "Create the initial administrator account."
             : "Sign in to manage providers, keys, and applications."}
@@ -39,41 +56,35 @@ export function LoginPage() {
 
         <form onSubmit={handleSubmit} className="mt-6 space-y-4">
           <div>
-            <label className="block text-sm font-medium text-slate-300">Email</label>
-            <input
+            <FieldLabel className="mb-1.5">Email</FieldLabel>
+            <Input
               type="email"
               required
               value={email}
               onChange={(e) => setEmail(e.target.value)}
-              className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none"
               placeholder="admin@example.com"
             />
           </div>
           <div>
-            <label className="block text-sm font-medium text-slate-300">Password</label>
-            <input
+            <FieldLabel className="mb-1.5">Password</FieldLabel>
+            <Input
               type="password"
               required
               minLength={8}
               value={password}
               onChange={(e) => setPassword(e.target.value)}
-              className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none"
               placeholder="••••••••"
             />
           </div>
-          <button
-            type="submit"
-            disabled={submitting}
-            className="w-full rounded-lg bg-indigo-600 py-2.5 text-sm font-semibold text-white hover:bg-indigo-500 disabled:opacity-50"
-          >
+          <Button type="submit" disabled={submitting} className="w-full">
             {submitting
               ? "Please wait..."
               : setupRequired
               ? "Create Admin Account"
               : "Sign In"}
-          </button>
+          </Button>
         </form>
-      </div>
+      </Card>
     </div>
   );
 }
