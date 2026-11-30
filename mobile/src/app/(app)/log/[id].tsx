@@ -1,13 +1,13 @@
 import React, { useCallback, useEffect, useState } from "react";
-import { ActivityIndicator, ScrollView, StyleSheet, Text, View } from "react-native";
+import { ScrollView, StyleSheet, Text, View } from "react-native";
 import { useLocalSearchParams, useRouter } from "expo-router";
-import { SafeAreaView } from "react-native-safe-area-context";
 import { apiRequest } from "../../../api/client";
 import { RequestLogDetail } from "../../../api/types";
 import { Card, SectionLabel } from "../../../components/ui/Card";
 import { EmptyState } from "../../../components/ui/EmptyState";
-import { ScreenHeader } from "../../../components/ui/ScreenHeader";
+import { SkeletonListCard } from "../../../components/ui/Skeleton";
 import { StatusBadge } from "../../../components/ui/StatusBadge";
+import { useTopBarConfig } from "../../../context/TopBarContext";
 import { useToast } from "../../../context/ToastContext";
 import { useTheme } from "../../../theme/ThemeContext";
 import { radius, spacing, type } from "../../../theme/tokens";
@@ -36,17 +36,21 @@ export default function LogDetailScreen() {
     loadDetail();
   }, [loadDetail]);
 
-  return (
-    <SafeAreaView style={[styles.safe, { backgroundColor: colors.grouped }]} edges={["top"]}>
-      <ScreenHeader
-        title="Request Detail"
-        subtitle={detail?.model_requested}
-        onBack={() => router.back()}
-      />
+  useTopBarConfig(
+    () => ({
+      title: "Request Detail",
+      subtitle: detail?.model_requested,
+      showBack: true,
+    }),
+    [detail?.model_requested]
+  );
 
-      {loading ? (
-        <View style={styles.center}>
-          <ActivityIndicator size="small" color={colors.textSecondary} />
+  return (
+    <View style={[styles.safe, { backgroundColor: colors.grouped }]}>
+
+      {loading && !detail ? (
+        <View style={styles.scroll}>
+          <SkeletonListCard rows={4} />
         </View>
       ) : !detail ? (
         <EmptyState title="Log not found" actionLabel="Go Back" onAction={() => router.back()} />
@@ -145,7 +149,7 @@ export default function LogDetailScreen() {
           ) : null}
         </ScrollView>
       )}
-    </SafeAreaView>
+    </View>
   );
 }
 

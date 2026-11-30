@@ -10,13 +10,13 @@ import {
   View,
 } from "react-native";
 import { useRouter } from "expo-router";
-import { SafeAreaView } from "react-native-safe-area-context";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import { apiRequest } from "../../../api/client";
 import { RequestLogItem } from "../../../api/types";
 import { EmptyState } from "../../../components/ui/EmptyState";
-import { ScreenHeader } from "../../../components/ui/ScreenHeader";
+import { SectionError, SkeletonListCard } from "../../../components/ui/Skeleton";
 import { StatusBadge } from "../../../components/ui/StatusBadge";
+import { useTopBarConfig } from "../../../context/TopBarContext";
 import { useToast } from "../../../context/ToastContext";
 import { useTheme } from "../../../theme/ThemeContext";
 import { radius, spacing, type } from "../../../theme/tokens";
@@ -95,9 +95,16 @@ export default function LogsScreen() {
     fetchLogs(logs.length, true);
   };
 
+  useTopBarConfig(
+    () => ({
+      title: "Request Logs",
+      subtitle: `${total.toLocaleString()} total`,
+    }),
+    [total]
+  );
+
   return (
-    <SafeAreaView style={[styles.safe, { backgroundColor: colors.grouped }]} edges={["top"]}>
-      <ScreenHeader title="Request Logs" subtitle={`${total.toLocaleString()} total`} />
+    <View style={[styles.safe, { backgroundColor: colors.grouped }]}>
 
       <View style={[styles.filterBox, { borderBottomColor: colors.separator }]}>
         <View style={[styles.searchBar, { backgroundColor: colors.surface }]}>
@@ -152,17 +159,14 @@ export default function LogsScreen() {
         </View>
       </View>
 
-      {loading ? (
-        <View style={styles.center}>
-          <ActivityIndicator size="small" color={colors.textSecondary} />
+      {loading && logs.length === 0 ? (
+        <View style={{ padding: spacing.md }}>
+          <SkeletonListCard rows={5} />
         </View>
       ) : error && logs.length === 0 ? (
-        <EmptyState
-          title="Could not load logs"
-          description={error}
-          actionLabel="Retry"
-          onAction={() => fetchLogs(0, false)}
-        />
+        <View style={{ padding: spacing.md }}>
+          <SectionError message={error} onRetry={() => fetchLogs(0, false)} />
+        </View>
       ) : (
         <FlatList
           data={logs}
@@ -224,7 +228,7 @@ export default function LogsScreen() {
           )}
         />
       )}
-    </SafeAreaView>
+    </View>
   );
 }
 

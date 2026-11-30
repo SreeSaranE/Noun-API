@@ -1,13 +1,13 @@
-import React, { useEffect, useState } from "react";
+import React, { useCallback, useEffect, useState } from "react";
 import { ScrollView, StyleSheet, Text, View } from "react-native";
-import { SafeAreaView } from "react-native-safe-area-context";
 import { apiRequest } from "../../api/client";
 import { GlobalSettings } from "../../api/types";
 import { Button } from "../../components/ui/Button";
 import { Card, SectionLabel, SwitchRow } from "../../components/ui/Card";
 import { Input } from "../../components/ui/Input";
-import { ScreenHeader } from "../../components/ui/ScreenHeader";
+import { SectionError, SkeletonListCard } from "../../components/ui/Skeleton";
 import { useAuth } from "../../context/AuthContext";
+import { useTopBarConfig } from "../../context/TopBarContext";
 import { useToast } from "../../context/ToastContext";
 import { useTheme } from "../../theme/ThemeContext";
 import { spacing, type } from "../../theme/tokens";
@@ -23,13 +23,29 @@ export default function SettingsScreen() {
     gateway_default_timeout_seconds: 60,
     gateway_default_cooldown_seconds: 60,
   });
+  const [loadingSettings, setLoadingSettings] = useState(true);
+  const [loaded, setLoaded] = useState(false);
+  const [settingsError, setSettingsError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
-  useEffect(() => {
-    apiRequest<GlobalSettings>("/api/admin/settings")
-      .then(setSettings)
-      .catch((err) => pushToast(err.message || "Failed to load settings", "error"));
+  const loadSettings = useCallback(async () => {
+    try {
+      setSettingsError(null);
+      const data = await apiRequest<GlobalSettings>("/api/admin/settings");
+      setSettings(data);
+      setLoaded(true);
+    } catch (err: any) {
+      const msg = err.message || "Failed to load settings";
+      setSettingsError(msg);
+      pushToast(msg, "error");
+    } finally {
+      setLoadingSettings(false);
+    }
   }, [pushToast]);
+
+  useEffect(() => {
+    loadSettings();
+  }, [loadSettings]);
 
   async function saveGatewaySettings() {
     setSaving(true);
@@ -47,13 +63,19 @@ export default function SettingsScreen() {
     }
   }
 
+  useTopBarConfig(() => ({ title: "Settings" }), []);
+
   return (
-    <SafeAreaView style={[styles.safe, { backgroundColor: colors.grouped }]} edges={["top"]}>
-      <ScreenHeader title="Settings" />
+    <View style={[styles.safe, { backgroundColor: colors.grouped }]}>
 
       <ScrollView contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false}>
         <SectionLabel>Gateway Defaults</SectionLabel>
-        <Card>
+        {loadingSettings && !loaded ? (
+          <SkeletonListCard rows={3} />
+        ) : settingsError && !loaded ? (
+          <SectionError message={settingsError} onRetry={loadSettings} />
+        ) : (
+          <Card>
           <SwitchRow
             icon="document-text-outline"
             title="Log Request Content"
@@ -94,7 +116,8 @@ export default function SettingsScreen() {
             />
             <Button title="Save Settings" loading={saving} onPress={saveGatewaySettings} />
           </View>
-        </Card>
+          </Card>
+        )}
 
         <SectionLabel>Account</SectionLabel>
         <Card style={styles.accountCard}>
@@ -110,7 +133,7 @@ export default function SettingsScreen() {
           />
         </Card>
       </ScrollView>
-    </SafeAreaView>
+    </View>
   );
 }
 

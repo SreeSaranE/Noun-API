@@ -1,7 +1,5 @@
 import React, { useCallback, useEffect, useState } from "react";
 import {
-  ActivityIndicator,
-  Alert,
   Modal,
   Pressable,
   RefreshControl,
@@ -11,7 +9,6 @@ import {
   View,
 } from "react-native";
 import { useLocalSearchParams, useRouter } from "expo-router";
-import { SafeAreaView } from "react-native-safe-area-context";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import { apiRequest } from "../../../api/client";
 import { ProviderItem, ProviderKeyItem } from "../../../api/types";
@@ -19,11 +16,13 @@ import { Button } from "../../../components/ui/Button";
 import { Card, SectionLabel } from "../../../components/ui/Card";
 import { EmptyState } from "../../../components/ui/EmptyState";
 import { Input } from "../../../components/ui/Input";
-import { ScreenHeader } from "../../../components/ui/ScreenHeader";
+import { SkeletonListCard } from "../../../components/ui/Skeleton";
 import { StatusBadge } from "../../../components/ui/StatusBadge";
+import { useTopBarConfig } from "../../../context/TopBarContext";
 import { useToast } from "../../../context/ToastContext";
 import { useTheme } from "../../../theme/ThemeContext";
 import { radius, spacing, type } from "../../../theme/tokens";
+import { confirmAction } from "../../../utils/confirm";
 
 export default function ProviderDetailScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
@@ -129,75 +128,71 @@ export default function ProviderDetailScreen() {
   }
 
   function confirmDeleteKey(key: ProviderKeyItem) {
-    Alert.alert("Delete Upstream Key", `Delete "${key.label}"?`, [
-      { text: "Cancel", style: "cancel" },
-      {
-        text: "Delete",
-        style: "destructive",
-        onPress: async () => {
-          try {
-            await apiRequest(`/api/admin/keys/${key.id}`, { method: "DELETE" });
-            pushToast("Key deleted", "info");
-            loadData();
-          } catch (err: any) {
-            pushToast(err.message || "Failed to delete key", "error");
-          }
-        },
-      },
-    ]);
+    confirmAction("Delete Upstream Key", `Delete "${key.label}"?`, async () => {
+      try {
+        await apiRequest(`/api/admin/keys/${key.id}`, { method: "DELETE" });
+        pushToast("Key deleted", "info");
+        loadData();
+      } catch (err: any) {
+        pushToast(err.message || "Failed to delete key", "error");
+      }
+    });
   }
 
   function confirmDeleteProvider() {
     if (!provider) return;
-    Alert.alert(
+    confirmAction(
       "Delete Provider",
       `Delete "${provider.name}" and all its upstream keys and models?`,
-      [
-        { text: "Cancel", style: "cancel" },
-        {
-          text: "Delete",
-          style: "destructive",
-          onPress: async () => {
-            try {
-              await apiRequest(`/api/admin/providers/${provider.id}`, {
-                method: "DELETE",
-              });
-              pushToast("Provider deleted", "info");
-              router.back();
-            } catch (err: any) {
-              pushToast(err.message || "Failed to delete provider", "error");
-            }
-          },
-        },
-      ]
+      async () => {
+        try {
+          await apiRequest(`/api/admin/providers/${provider.id}`, {
+            method: "DELETE",
+          });
+          pushToast("Provider deleted", "info");
+          router.back();
+        } catch (err: any) {
+          pushToast(err.message || "Failed to delete provider", "error");
+        }
+      }
     );
   }
 
-  return (
-    <SafeAreaView style={[styles.safe, { backgroundColor: colors.grouped }]} edges={["top"]}>
-      <ScreenHeader
-        title={provider?.name || "Provider"}
-        subtitle={provider ? `${provider.adapter_type} · ${provider.key_selection_strategy}` : undefined}
-        onBack={() => router.back()}
-        right={
-          <View style={styles.headerActions}>
-            <Button title="Add Key" size="sm" onPress={() => setAddOpen(true)} />
-            {provider ? (
-              <Pressable
-                onPress={confirmDeleteProvider}
-                style={({ pressed }) => [styles.trashBtn, { opacity: pressed ? 0.6 : 1 }]}
-                accessibilityLabel="Delete provider"
-              >
-                <Ionicons name="trash-outline" size={20} color={colors.danger} />
-              </Pressable>
-            ) : null}
-          </View>
-        }
-      />
+  useTopBarConfig(
+    () => ({
+      title: provider?.name || "Provider",
+      subtitle: provider
+        ? `${provider.adapter_type} · ${provider.key_selection_strategy}`
+        : undefined,
+      showBack: true,
+      actions: [
+        {
+          key: "add-key",
+          label: "Add Key",
+          onPress: () => setAddOpen(true),
+        },
+        ...(provider
+          ? [
+              {
+                key: "delete-provider",
+                icon: "trash-outline" as const,
+                tone: "danger" as const,
+                accessibilityLabel: "Delete provider",
+                onPress: confirmDeleteProvider,
+              },
+            ]
+          : []),
+      ],
+    }),
+    [provider]
+  );
 
-      {loading ? (
-        <View style={styles.center}>
-          <ActivityIndicator size="small" color={colors.textSecondary} />
+  return (
+    <View style={[styles.safe, { backgroundColor: colors.grouped }]}>
+
+      {loading && !provider ? (
+        <View style={styles.scroll}>
+          <SkeletonListCard rows={4} />
         </View>
       ) : !provider ? (
         <EmptyState title="Provider not found" actionLabel="Go Back" onAction={() => router.back()} />
@@ -350,7 +345,7 @@ export default function ProviderDetailScreen() {
           </Pressable>
         </Pressable>
       </Modal>
-    </SafeAreaView>
+    </View>
   );
 }
 

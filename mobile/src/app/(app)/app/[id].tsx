@@ -1,7 +1,5 @@
 import React, { useCallback, useEffect, useState } from "react";
 import {
-  ActivityIndicator,
-  Alert,
   Pressable,
   RefreshControl,
   ScrollView,
@@ -10,7 +8,6 @@ import {
   View,
 } from "react-native";
 import { useLocalSearchParams, useRouter } from "expo-router";
-import { SafeAreaView } from "react-native-safe-area-context";
 import * as Clipboard from "expo-clipboard";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import { apiRequest } from "../../../api/client";
@@ -19,11 +16,13 @@ import { Button } from "../../../components/ui/Button";
 import { Card, SectionLabel, SwitchRow } from "../../../components/ui/Card";
 import { EmptyState } from "../../../components/ui/EmptyState";
 import { Input } from "../../../components/ui/Input";
-import { ScreenHeader } from "../../../components/ui/ScreenHeader";
+import { SkeletonListCard } from "../../../components/ui/Skeleton";
 import { StatusBadge } from "../../../components/ui/StatusBadge";
+import { useTopBarConfig } from "../../../context/TopBarContext";
 import { useToast } from "../../../context/ToastContext";
 import { useTheme } from "../../../theme/ThemeContext";
 import { radius, spacing, type } from "../../../theme/tokens";
+import { confirmAction } from "../../../utils/confirm";
 
 export default function AppDetailScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
@@ -104,24 +103,22 @@ export default function AppDetailScreen() {
 
   function confirmRevoke(keyId: string, label: string) {
     if (!app) return;
-    Alert.alert("Revoke Key", `Revoke "${label}"? Clients using it will immediately get 401.`, [
-      { text: "Cancel", style: "cancel" },
-      {
-        text: "Revoke",
-        style: "destructive",
-        onPress: async () => {
-          try {
-            await apiRequest(`/api/admin/applications/${app.id}/keys/${keyId}/revoke`, {
-              method: "POST",
-            });
-            pushToast("Key revoked", "info");
-            loadApp();
-          } catch (err: any) {
-            pushToast(err.message || "Failed to revoke key", "error");
-          }
-        },
+    confirmAction(
+      "Revoke Key",
+      `Revoke "${label}"? Clients using it will immediately get 401.`,
+      async () => {
+        try {
+          await apiRequest(`/api/admin/applications/${app.id}/keys/${keyId}/revoke`, {
+            method: "POST",
+          });
+          pushToast("Key revoked", "info");
+          loadApp();
+        } catch (err: any) {
+          pushToast(err.message || "Failed to revoke key", "error");
+        }
       },
-    ]);
+      "Revoke"
+    );
   }
 
   async function saveLimits() {
@@ -154,22 +151,19 @@ export default function AppDetailScreen() {
 
   function confirmDeleteApp() {
     if (!app) return;
-    Alert.alert("Delete Application", `Delete "${app.name}" and revoke all its API keys?`, [
-      { text: "Cancel", style: "cancel" },
-      {
-        text: "Delete",
-        style: "destructive",
-        onPress: async () => {
-          try {
-            await apiRequest(`/api/admin/applications/${app.id}`, { method: "DELETE" });
-            pushToast("Application deleted", "info");
-            router.back();
-          } catch (err: any) {
-            pushToast(err.message || "Failed to delete application", "error");
-          }
-        },
-      },
-    ]);
+    confirmAction(
+      "Delete Application",
+      `Delete "${app.name}" and revoke all its API keys?`,
+      async () => {
+        try {
+          await apiRequest(`/api/admin/applications/${app.id}`, { method: "DELETE" });
+          pushToast("Application deleted", "info");
+          router.back();
+        } catch (err: any) {
+          pushToast(err.message || "Failed to delete application", "error");
+        }
+      }
+    );
   }
 
   async function copyKey() {
@@ -182,32 +176,34 @@ export default function AppDetailScreen() {
     }
   }
 
-  return (
-    <SafeAreaView style={[styles.safe, { backgroundColor: colors.grouped }]} edges={["top"]}>
-      <ScreenHeader
-        title={app?.name || "Application"}
-        subtitle={
-          app
-            ? `${app.total_requests.toLocaleString()} reqs · ${app.total_tokens.toLocaleString()} tok`
-            : undefined
-        }
-        onBack={() => router.back()}
-        right={
-          app ? (
-            <Pressable
-              onPress={confirmDeleteApp}
-              style={({ pressed }) => [styles.trashBtn, { opacity: pressed ? 0.6 : 1 }]}
-              accessibilityLabel="Delete application"
-            >
-              <Ionicons name="trash-outline" size={20} color={colors.danger} />
-            </Pressable>
-          ) : null
-        }
-      />
+  useTopBarConfig(
+    () => ({
+      title: app?.name || "Application",
+      subtitle: app
+        ? `${app.total_requests.toLocaleString()} reqs · ${app.total_tokens.toLocaleString()} tok`
+        : undefined,
+      showBack: true,
+      actions: app
+        ? [
+            {
+              key: "delete-app",
+              icon: "trash-outline",
+              tone: "danger",
+              accessibilityLabel: "Delete application",
+              onPress: confirmDeleteApp,
+            },
+          ]
+        : [],
+    }),
+    [app]
+  );
 
-      {loading ? (
-        <View style={styles.center}>
-          <ActivityIndicator size="small" color={colors.textSecondary} />
+  return (
+    <View style={[styles.safe, { backgroundColor: colors.grouped }]}>
+
+      {loading && !app ? (
+        <View style={styles.scroll}>
+          <SkeletonListCard rows={4} />
         </View>
       ) : !app ? (
         <EmptyState title="Application not found" actionLabel="Go Back" onAction={() => router.back()} />
@@ -342,7 +338,7 @@ export default function AppDetailScreen() {
           </Card>
         </ScrollView>
       )}
-    </SafeAreaView>
+    </View>
   );
 }
 

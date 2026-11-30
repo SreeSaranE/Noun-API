@@ -1,7 +1,5 @@
 import React, { useCallback, useEffect, useState } from "react";
 import {
-  ActivityIndicator,
-  Alert,
   Modal,
   Pressable,
   RefreshControl,
@@ -10,22 +8,21 @@ import {
   Text,
   View,
 } from "react-native";
-import { useRouter } from "expo-router";
-import { SafeAreaView } from "react-native-safe-area-context";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import { apiRequest } from "../../api/client";
 import { ProviderItem, RoutingPolicyItem } from "../../api/types";
 import { Button } from "../../components/ui/Button";
-import { Card } from "../../components/ui/Card";
+import { Card, SectionLabel } from "../../components/ui/Card";
 import { EmptyState } from "../../components/ui/EmptyState";
 import { Input } from "../../components/ui/Input";
-import { ScreenHeader } from "../../components/ui/ScreenHeader";
+import { SectionError, SkeletonListCard } from "../../components/ui/Skeleton";
+import { useTopBarConfig } from "../../context/TopBarContext";
 import { useToast } from "../../context/ToastContext";
 import { useTheme } from "../../theme/ThemeContext";
 import { radius, spacing, type } from "../../theme/tokens";
+import { confirmAction } from "../../utils/confirm";
 
 export default function RoutingScreen() {
-  const router = useRouter();
   const { colors } = useTheme();
   const { pushToast } = useToast();
 
@@ -33,6 +30,7 @@ export default function RoutingScreen() {
   const [policies, setPolicies] = useState<RoutingPolicyItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
   const [addOpen, setAddOpen] = useState(false);
   const [name, setName] = useState("");
@@ -43,6 +41,7 @@ export default function RoutingScreen() {
 
   const loadData = useCallback(async () => {
     try {
+      setError(null);
       const [p, r] = await Promise.all([
         apiRequest<ProviderItem[]>("/api/admin/providers"),
         apiRequest<RoutingPolicyItem[]>("/api/admin/routing"),
@@ -51,7 +50,9 @@ export default function RoutingScreen() {
       setPolicies(r);
       if (p.length > 0) setPrimaryId((prev) => prev || p[0].id);
     } catch (err: any) {
-      pushToast(err.message || "Failed to load routing policies", "error");
+      const msg = err.message || "Failed to load routing policies";
+      setError(msg);
+      pushToast(msg, "error");
     } finally {
       setLoading(false);
     }
@@ -97,67 +98,64 @@ export default function RoutingScreen() {
   }
 
   function confirmDelete(policy: RoutingPolicyItem) {
-    Alert.alert("Delete Routing Policy", `Delete "${policy.name}"?`, [
-      { text: "Cancel", style: "cancel" },
-      {
-        text: "Delete",
-        style: "destructive",
-        onPress: async () => {
-          try {
-            await apiRequest(`/api/admin/routing/${policy.id}`, { method: "DELETE" });
-            pushToast("Policy deleted", "info");
-            loadData();
-          } catch (err: any) {
-            pushToast(err.message || "Failed to delete policy", "error");
-          }
-        },
-      },
-    ]);
+    confirmAction("Delete Routing Policy", `Delete "${policy.name}"?`, async () => {
+      try {
+        await apiRequest(`/api/admin/routing/${policy.id}`, { method: "DELETE" });
+        pushToast("Policy deleted", "info");
+        loadData();
+      } catch (err: any) {
+        pushToast(err.message || "Failed to delete policy", "error");
+      }
+    });
   }
 
   const provMap = Object.fromEntries(providers.map((p) => [p.id, p.name]));
 
+  useTopBarConfig(
+    () => ({
+      title: "Routing Policies",
+      actions: [
+        {
+          key: "add-policy",
+          label: "Add",
+          disabled: providers.length === 0,
+          onPress: () => setAddOpen(true),
+        },
+      ],
+    }),
+    [providers.length]
+  );
+
   return (
-    <SafeAreaView style={[styles.safe, { backgroundColor: colors.grouped }]} edges={["top"]}>
-      <ScreenHeader
-        title="Routing Policies"
-        right={
-          <Button
-            title="Add"
-            size="sm"
-            disabled={providers.length === 0}
-            onPress={() => setAddOpen(true)}
+    <View style={[styles.safe, { backgroundColor: colors.grouped }]}>
+      <ScrollView
+        contentContainerStyle={styles.scroll}
+        showsVerticalScrollIndicator={false}
+        refreshControl={
+          <RefreshControl
+            refreshing={refreshing}
+            onRefresh={onRefresh}
+            tintColor={colors.textSecondary}
           />
         }
-      />
-
-      {loading ? (
-        <View style={styles.center}>
-          <ActivityIndicator size="small" color={colors.textSecondary} />
-        </View>
-      ) : policies.length === 0 ? (
-        <EmptyState
-          title="No routing policies"
-          description={
-            providers.length === 0
-              ? "Add a provider first before creating routing policies."
-              : "Create a wildcard pattern policy to customize provider routing."
-          }
-          actionLabel={providers.length > 0 ? "Add Policy" : undefined}
-          onAction={providers.length > 0 ? () => setAddOpen(true) : undefined}
-        />
-      ) : (
-        <ScrollView
-          contentContainerStyle={styles.scroll}
-          showsVerticalScrollIndicator={false}
-          refreshControl={
-            <RefreshControl
-              refreshing={refreshing}
-              onRefresh={onRefresh}
-              tintColor={colors.textSecondary}
-            />
-          }
-        >
+      >
+        <SectionLabel>Policies</SectionLabel>
+        {loading && policies.length === 0 ? (
+          <SkeletonListCard rows={3} />
+        ) : error && policies.length === 0 ? (
+          <SectionError message={error} onRetry={loadData} />
+        ) : policies.length === 0 ? (
+          <EmptyState
+            title="No routing policies"
+            description={
+              providers.length === 0
+                ? "Add a provider first before creating routing policies."
+                : "Create a wildcard pattern policy to customize provider routing."
+            }
+            actionLabel={providers.length > 0 ? "Add Policy" : undefined}
+            onAction={providers.length > 0 ? () => setAddOpen(true) : undefined}
+          />
+        ) : (
           <Card divided>
             {policies.map((p) => (
               <View key={p.id} style={styles.row}>
@@ -174,8 +172,8 @@ export default function RoutingScreen() {
               </View>
             ))}
           </Card>
-        </ScrollView>
-      )}
+        )}
+      </ScrollView>
 
       <Modal
         visible={addOpen}
@@ -262,7 +260,7 @@ export default function RoutingScreen() {
           </Pressable>
         </Pressable>
       </Modal>
-    </SafeAreaView>
+    </View>
   );
 }
 

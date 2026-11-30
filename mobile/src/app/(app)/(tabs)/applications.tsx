@@ -1,6 +1,5 @@
 import React, { useCallback, useEffect, useState } from "react";
 import {
-  ActivityIndicator,
   Modal,
   Pressable,
   RefreshControl,
@@ -10,17 +9,17 @@ import {
   View,
 } from "react-native";
 import { useFocusEffect, useRouter } from "expo-router";
-import { SafeAreaView } from "react-native-safe-area-context";
 import * as Clipboard from "expo-clipboard";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import { apiRequest } from "../../../api/client";
 import { ApplicationItem } from "../../../api/types";
 import { Button } from "../../../components/ui/Button";
-import { Card } from "../../../components/ui/Card";
+import { Card, SectionLabel } from "../../../components/ui/Card";
 import { EmptyState } from "../../../components/ui/EmptyState";
 import { Input } from "../../../components/ui/Input";
-import { ScreenHeader } from "../../../components/ui/ScreenHeader";
+import { SectionError, SkeletonListCard } from "../../../components/ui/Skeleton";
 import { StatusBadge } from "../../../components/ui/StatusBadge";
+import { useTopBarConfig } from "../../../context/TopBarContext";
 import { useToast } from "../../../context/ToastContext";
 import { useTheme } from "../../../theme/ThemeContext";
 import { radius, spacing, type } from "../../../theme/tokens";
@@ -114,65 +113,67 @@ export default function ApplicationsScreen() {
     }
   }
 
+  useTopBarConfig(
+    () => ({
+      title: "Applications",
+      subtitle: `${apps.length} client app${apps.length === 1 ? "" : "s"}`,
+      actions: [
+        {
+          key: "create-app",
+          label: "Create",
+          onPress: () => setModalOpen(true),
+        },
+      ],
+    }),
+    [apps.length]
+  );
+
   return (
-    <SafeAreaView style={[styles.safe, { backgroundColor: colors.grouped }]} edges={["top"]}>
-      <ScreenHeader
-        title="Applications"
-        subtitle={`${apps.length} client app${apps.length === 1 ? "" : "s"}`}
-        right={<Button title="Create" size="sm" onPress={() => setModalOpen(true)} />}
-      />
-
-      {loading ? (
-        <View style={styles.center}>
-          <ActivityIndicator size="small" color={colors.textSecondary} />
-        </View>
-      ) : error && apps.length === 0 ? (
-        <EmptyState
-          title="Could not load applications"
-          description={error}
-          actionLabel="Retry"
-          onAction={loadApps}
-        />
-      ) : (
-        <ScrollView
-          contentContainerStyle={styles.scroll}
-          showsVerticalScrollIndicator={false}
-          refreshControl={
-            <RefreshControl
-              refreshing={refreshing}
-              onRefresh={onRefresh}
-              tintColor={colors.textSecondary}
-            />
-          }
-        >
-          {newSecretKey ? (
-            <Card style={[styles.secretCard, { borderColor: colors.success }]}>
-              <View style={styles.secretHeader}>
-                <Text style={[type.label, { color: colors.success, flex: 1 }]}>
-                  Save this API key now — shown once:
-                </Text>
-                <Pressable onPress={() => setNewSecretKey(null)} hitSlop={8}>
-                  <Ionicons name="close" size={18} color={colors.textSecondary} />
-                </Pressable>
-              </View>
-              <Text
-                selectable
-                style={[
-                  type.caption,
-                  styles.secretCode,
-                  { backgroundColor: colors.surface, color: colors.text },
-                ]}
-              >
-                {newSecretKey}
+    <View style={[styles.safe, { backgroundColor: colors.grouped }]}>
+      <ScrollView
+        contentContainerStyle={styles.scroll}
+        showsVerticalScrollIndicator={false}
+        refreshControl={
+          <RefreshControl
+            refreshing={refreshing}
+            onRefresh={onRefresh}
+            tintColor={colors.textSecondary}
+          />
+        }
+      >
+        {newSecretKey ? (
+          <Card style={[styles.secretCard, { borderColor: colors.success }]}>
+            <View style={styles.secretHeader}>
+              <Text style={[type.label, { color: colors.success, flex: 1 }]}>
+                Save this API key now — shown once:
               </Text>
-              <Button title="Copy Key" variant="secondary" size="sm" onPress={copySecret} />
-            </Card>
-          ) : null}
+              <Pressable onPress={() => setNewSecretKey(null)} hitSlop={8}>
+                <Ionicons name="close" size={18} color={colors.textSecondary} />
+              </Pressable>
+            </View>
+            <Text
+              selectable
+              style={[
+                type.caption,
+                styles.secretCode,
+                { backgroundColor: colors.surface, color: colors.text },
+              ]}
+            >
+              {newSecretKey}
+            </Text>
+            <Button title="Copy Key" variant="secondary" size="sm" onPress={copySecret} />
+          </Card>
+        ) : null}
 
-          {apps.length === 0 ? (
-            <EmptyState
-              title="No applications registered"
-              description="Create an application to generate an am_ client API key."
+        <SectionLabel>Registered Applications</SectionLabel>
+        {loading && apps.length === 0 ? (
+          <SkeletonListCard rows={3} />
+        ) : error && apps.length === 0 ? (
+          <SectionError message={error} onRetry={loadApps} />
+        ) : apps.length === 0 ? (
+          <EmptyState
+            title="No applications registered"
+            description="Create an application to generate an am_ client API key."
               actionLabel="Create Application"
               onAction={() => setModalOpen(true)}
             />
@@ -207,7 +208,6 @@ export default function ApplicationsScreen() {
             </Card>
           )}
         </ScrollView>
-      )}
 
       <Modal
         visible={modalOpen}
@@ -264,7 +264,7 @@ export default function ApplicationsScreen() {
           </Pressable>
         </Pressable>
       </Modal>
-    </SafeAreaView>
+    </View>
   );
 }
 

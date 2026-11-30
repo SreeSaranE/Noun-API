@@ -41,23 +41,33 @@ export const SIDEBAR_NAV_ITEMS: NavItem[] = [
 
 export interface SidebarProps {
   visible: boolean;
+  dragging?: boolean;
+  progress?: Animated.Value;
+  width?: number;
   onClose: () => void;
 }
 
-export const Sidebar: React.FC<SidebarProps> = ({ visible, onClose }) => {
+export const Sidebar: React.FC<SidebarProps> = ({
+  visible,
+  dragging = false,
+  progress: externalProgress,
+  width: externalWidth,
+  onClose,
+}) => {
   const { colors, scheme } = useTheme();
   const insets = useSafeAreaInsets();
   const router = useRouter();
   const pathname = usePathname();
   const { width: windowWidth } = useWindowDimensions();
-  const width = Math.min(300, windowWidth * 0.82);
+  const width = externalWidth ?? Math.min(300, windowWidth * 0.82);
 
   const [mounted, setMounted] = useState(visible);
-  if (visible && !mounted) {
+  if ((visible || dragging) && !mounted) {
     setMounted(true);
   }
 
-  const [progress] = useState(() => new Animated.Value(visible ? 1 : 0));
+  const [internalProgress] = useState(() => new Animated.Value(visible ? 1 : 0));
+  const progress = externalProgress ?? internalProgress;
   const [reduceMotion, setReduceMotion] = useState(false);
 
   useEffect(() => {
@@ -150,7 +160,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ visible, onClose }) => {
     [width, progress, reduceMotion, onClose]
   );
 
-  if (!visible && !mounted) {
+  if (!visible && !mounted && !dragging) {
     return null;
   }
 

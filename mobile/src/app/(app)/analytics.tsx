@@ -1,6 +1,5 @@
 import React, { useCallback, useEffect, useState } from "react";
 import {
-  ActivityIndicator,
   Pressable,
   RefreshControl,
   ScrollView,
@@ -8,13 +7,12 @@ import {
   Text,
   View,
 } from "react-native";
-import { SafeAreaView } from "react-native-safe-area-context";
 import { apiRequest } from "../../api/client";
 import { BreakdownItem, UsageResponse } from "../../api/types";
 import { Card, SectionLabel } from "../../components/ui/Card";
-import { EmptyState } from "../../components/ui/EmptyState";
 import { MiniChart } from "../../components/ui/MiniChart";
-import { ScreenHeader } from "../../components/ui/ScreenHeader";
+import { SectionError, SkeletonBox, SkeletonListCard } from "../../components/ui/Skeleton";
+import { useTopBarConfig } from "../../context/TopBarContext";
 import { useToast } from "../../context/ToastContext";
 import { useTheme } from "../../theme/ThemeContext";
 import { radius, spacing, type } from "../../theme/tokens";
@@ -90,109 +88,121 @@ export default function AnalyticsScreen() {
     secondary: metric === "requests" ? pt.errors : undefined,
   }));
 
+  useTopBarConfig(
+    () => ({
+      title: "Analytics",
+      subtitle: "Usage breakdown and timeseries",
+    }),
+    []
+  );
+
   return (
-    <SafeAreaView style={[styles.safe, { backgroundColor: colors.grouped }]} edges={["top"]}>
-      <ScreenHeader title="Analytics" subtitle="Usage breakdown and timeseries" />
-
-      {loading ? (
-        <View style={styles.center}>
-          <ActivityIndicator size="small" color={colors.textSecondary} />
-        </View>
-      ) : error && !usage ? (
-        <EmptyState
-          title="Could not load analytics"
-          description={error}
-          actionLabel="Retry"
-          onAction={loadUsage}
-        />
-      ) : (
-        <ScrollView
-          contentContainerStyle={styles.scroll}
-          showsVerticalScrollIndicator={false}
-          refreshControl={
-            <RefreshControl
-              refreshing={refreshing}
-              onRefresh={onRefresh}
-              tintColor={colors.textSecondary}
-            />
-          }
-        >
-          <View style={styles.controlsRow}>
-            <View
-              style={[
-                styles.segmented,
-                { backgroundColor: colors.card, borderColor: colors.separator },
-              ]}
-            >
-              {([1, 7, 30] as const).map((d) => {
-                const active = days === d;
-                return (
-                  <Pressable
-                    key={d}
-                    onPress={() => setDays(d)}
-                    style={[styles.segBtn, active && { backgroundColor: colors.surface }]}
+    <View style={[styles.safe, { backgroundColor: colors.grouped }]}>
+      <ScrollView
+        contentContainerStyle={styles.scroll}
+        showsVerticalScrollIndicator={false}
+        refreshControl={
+          <RefreshControl
+            refreshing={refreshing}
+            onRefresh={onRefresh}
+            tintColor={colors.textSecondary}
+          />
+        }
+      >
+        <View style={styles.controlsRow}>
+          <View
+            style={[
+              styles.segmented,
+              { backgroundColor: colors.card, borderColor: colors.separator },
+            ]}
+          >
+            {([1, 7, 30] as const).map((d) => {
+              const active = days === d;
+              return (
+                <Pressable
+                  key={d}
+                  onPress={() => setDays(d)}
+                  style={[styles.segBtn, active && { backgroundColor: colors.surface }]}
+                >
+                  <Text
+                    style={[
+                      type.caption,
+                      { color: active ? colors.accent : colors.textSecondary, fontWeight: "600" },
+                    ]}
                   >
-                    <Text
-                      style={[
-                        type.caption,
-                        { color: active ? colors.accent : colors.textSecondary, fontWeight: "600" },
-                      ]}
-                    >
-                      {d}d
-                    </Text>
-                  </Pressable>
-                );
-              })}
-            </View>
-
-            <View
-              style={[
-                styles.segmented,
-                { backgroundColor: colors.card, borderColor: colors.separator },
-              ]}
-            >
-              {(["requests", "tokens"] as const).map((m) => {
-                const active = metric === m;
-                return (
-                  <Pressable
-                    key={m}
-                    onPress={() => setMetric(m)}
-                    style={[styles.segBtn, active && { backgroundColor: colors.surface }]}
-                  >
-                    <Text
-                      style={[
-                        type.caption,
-                        {
-                          color: active ? colors.accent : colors.textSecondary,
-                          fontWeight: "600",
-                          textTransform: "capitalize",
-                        },
-                      ]}
-                    >
-                      {m}
-                    </Text>
-                  </Pressable>
-                );
-              })}
-            </View>
+                    {d}d
+                  </Text>
+                </Pressable>
+              );
+            })}
           </View>
 
-          <Card style={styles.chartCard}>
+          <View
+            style={[
+              styles.segmented,
+              { backgroundColor: colors.card, borderColor: colors.separator },
+            ]}
+          >
+            {(["requests", "tokens"] as const).map((m) => {
+              const active = metric === m;
+              return (
+                <Pressable
+                  key={m}
+                  onPress={() => setMetric(m)}
+                  style={[styles.segBtn, active && { backgroundColor: colors.surface }]}
+                >
+                  <Text
+                    style={[
+                      type.caption,
+                      {
+                        color: active ? colors.accent : colors.textSecondary,
+                        fontWeight: "600",
+                        textTransform: "capitalize",
+                      },
+                    ]}
+                  >
+                    {m}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </View>
+        </View>
+
+        {error && !usage ? (
+          <SectionError message={error} onRetry={loadUsage} />
+        ) : null}
+
+        <Card style={styles.chartCard}>
+          {loading && !usage ? (
+            <SkeletonBox height={140} />
+          ) : (
             <MiniChart
               data={chartPoints}
               primaryLabel={metric === "requests" ? "Requests" : "Tokens"}
               secondaryLabel={metric === "requests" ? "Errors" : undefined}
               height={140}
             />
-          </Card>
+          )}
+        </Card>
 
-          <BreakdownCard title="By Provider" items={usage?.by_provider || []} />
-          <BreakdownCard title="By Application" items={usage?.by_application || []} />
-          <BreakdownCard title="By Model" items={usage?.by_model || []} />
-          <BreakdownCard title="By Key" items={usage?.by_key || []} />
-        </ScrollView>
-      )}
-    </SafeAreaView>
+        {loading && !usage ? (
+          <>
+            <SectionLabel>By Provider</SectionLabel>
+            <SkeletonListCard rows={2} />
+            <SectionLabel>By Application</SectionLabel>
+            <SkeletonListCard rows={2} />
+          </>
+        ) : (
+          <>
+            <BreakdownCard title="By Provider" items={usage?.by_provider || []} />
+            <BreakdownCard title="By Application" items={usage?.by_application || []} />
+            <BreakdownCard title="By Model" items={usage?.by_model || []} />
+            <BreakdownCard title="By Key" items={usage?.by_key || []} />
+          </>
+        )}
+      </ScrollView>
+    </View>
   );
 }
 

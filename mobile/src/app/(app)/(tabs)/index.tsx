@@ -1,6 +1,5 @@
 import React, { useCallback, useEffect, useState } from "react";
 import {
-  ActivityIndicator,
   Image,
   Pressable,
   RefreshControl,
@@ -10,7 +9,6 @@ import {
   View,
 } from "react-native";
 import { useRouter } from "expo-router";
-import { SafeAreaView } from "react-native-safe-area-context";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import { apiRequest } from "../../../api/client";
 import {
@@ -23,8 +21,9 @@ import {
 import { Card, SectionLabel } from "../../../components/ui/Card";
 import { EmptyState } from "../../../components/ui/EmptyState";
 import { MiniChart } from "../../../components/ui/MiniChart";
-import { ScreenHeader } from "../../../components/ui/ScreenHeader";
+import { SectionError, SkeletonBox, SkeletonListCard } from "../../../components/ui/Skeleton";
 import { StatusBadge } from "../../../components/ui/StatusBadge";
+import { useTopBarConfig } from "../../../context/TopBarContext";
 import { useToast } from "../../../context/ToastContext";
 import { useTheme } from "../../../theme/ThemeContext";
 import { radius, spacing, type } from "../../../theme/tokens";
@@ -43,13 +42,15 @@ export default function OverviewScreen() {
   const [providers, setProviders] = useState<ProviderItem[]>([]);
   const [keys, setKeys] = useState<ProviderKeyItem[]>([]);
   const [apps, setApps] = useState<ApplicationItem[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [loadingStatic, setLoadingStatic] = useState(true);
+  const [loadingUsage, setLoadingUsage] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [staticError, setStaticError] = useState<string | null>(null);
+  const [usageError, setUsageError] = useState<string | null>(null);
 
   const loadStatic = useCallback(async () => {
     try {
-      setError(null);
+      setStaticError(null);
       const [ov, provs, pKeys, appList] = await Promise.all([
         apiRequest<OverviewStats>("/api/admin/analytics/overview"),
         apiRequest<ProviderItem[]>("/api/admin/providers"),
@@ -62,21 +63,26 @@ export default function OverviewScreen() {
       setApps(appList);
     } catch (err: any) {
       const msg = err.message || "Failed to load overview";
-      setError(msg);
+      setStaticError(msg);
       pushToast(msg, "error");
     } finally {
-      setLoading(false);
+      setLoadingStatic(false);
     }
   }, [pushToast]);
 
   const loadUsage = useCallback(async () => {
     try {
+      setUsageError(null);
       const data = await apiRequest<UsageResponse>(
         `/api/admin/analytics/usage?days=${days}`
       );
       setUsage(data);
     } catch (err: any) {
-      pushToast(err.message || "Failed to load usage", "error");
+      const msg = err.message || "Failed to load usage";
+      setUsageError(msg);
+      pushToast(msg, "error");
+    } finally {
+      setLoadingUsage(false);
     }
   }, [days, pushToast]);
 
@@ -106,36 +112,27 @@ export default function OverviewScreen() {
     secondary: metric === "requests" ? pt.errors : undefined,
   }));
 
-  return (
-    <SafeAreaView style={[styles.safe, { backgroundColor: colors.grouped }]} edges={["top"]}>
-      <ScreenHeader
-        title="Overview"
-        subtitle="Usage, tokens, and rate limits"
-      />
+  useTopBarConfig(
+    () => ({
+      title: "Overview",
+      subtitle: "Usage, tokens, and rate limits",
+    }),
+    []
+  );
 
-      {loading ? (
-        <View style={styles.center}>
-          <ActivityIndicator size="small" color={colors.textSecondary} />
-        </View>
-      ) : error && !stats ? (
-        <EmptyState
-          title="Could not load overview"
-          description={error}
-          actionLabel="Retry"
-          onAction={loadStatic}
-        />
-      ) : (
-        <ScrollView
-          contentContainerStyle={styles.scroll}
-          showsVerticalScrollIndicator={false}
-          refreshControl={
-            <RefreshControl
-              refreshing={refreshing}
-              onRefresh={onRefresh}
-              tintColor={colors.textSecondary}
-            />
-          }
-        >
+  return (
+    <View style={[styles.safe, { backgroundColor: colors.grouped }]}>
+      <ScrollView
+        contentContainerStyle={styles.scroll}
+        showsVerticalScrollIndicator={false}
+        refreshControl={
+          <RefreshControl
+            refreshing={refreshing}
+            onRefresh={onRefresh}
+            tintColor={colors.textSecondary}
+          />
+        }
+      >
           <View style={styles.controlsRow}>
             <View
               style={[
@@ -208,53 +205,92 @@ export default function OverviewScreen() {
 
           {tab === "usage" ? (
             <>
+              {staticError && !stats ? (
+                <SectionError message={staticError} onRetry={loadStatic} />
+              ) : null}
               <View style={styles.kpiGrid}>
                 <Card style={styles.kpiCard}>
                   <Text style={[type.caption, { color: colors.textSecondary }]}>
                     Total Requests
                   </Text>
-                  <Text style={[type.title, styles.kpiValue, { color: colors.text }]}>
-                    {(stats?.total_requests ?? 0).toLocaleString()}
-                  </Text>
-                  <Text style={[type.caption, { color: colors.textTertiary }]}>
-                    {errorRate}% error rate
-                  </Text>
+                  {loadingStatic && !stats ? (
+                    <>
+                      <SkeletonBox width="60%" height={24} style={{ marginVertical: 4 }} />
+                      <SkeletonBox width="70%" height={12} />
+                    </>
+                  ) : (
+                    <>
+                      <Text style={[type.title, styles.kpiValue, { color: colors.text }]}>
+                        {(stats?.total_requests ?? 0).toLocaleString()}
+                      </Text>
+                      <Text style={[type.caption, { color: colors.textTertiary }]}>
+                        {errorRate}% error rate
+                      </Text>
+                    </>
+                  )}
                 </Card>
 
                 <Card style={styles.kpiCard}>
                   <Text style={[type.caption, { color: colors.textSecondary }]}>
                     Total Tokens
                   </Text>
-                  <Text style={[type.title, styles.kpiValue, { color: colors.text }]}>
-                    {(stats?.total_tokens ?? 0).toLocaleString()}
-                  </Text>
-                  <Text style={[type.caption, { color: colors.textTertiary }]}>
-                    Est. ${(stats?.estimated_cost ?? 0).toFixed(4)}
-                  </Text>
+                  {loadingStatic && !stats ? (
+                    <>
+                      <SkeletonBox width="65%" height={24} style={{ marginVertical: 4 }} />
+                      <SkeletonBox width="55%" height={12} />
+                    </>
+                  ) : (
+                    <>
+                      <Text style={[type.title, styles.kpiValue, { color: colors.text }]}>
+                        {(stats?.total_tokens ?? 0).toLocaleString()}
+                      </Text>
+                      <Text style={[type.caption, { color: colors.textTertiary }]}>
+                        Est. ${(stats?.estimated_cost ?? 0).toFixed(4)}
+                      </Text>
+                    </>
+                  )}
                 </Card>
 
                 <Card style={styles.kpiCard}>
                   <Text style={[type.caption, { color: colors.textSecondary }]}>
                     Avg Latency
                   </Text>
-                  <Text style={[type.title, styles.kpiValue, { color: colors.text }]}>
-                    {stats?.avg_latency_ms ?? 0} ms
-                  </Text>
-                  <Text style={[type.caption, { color: colors.textTertiary }]}>
-                    {stats?.active_applications ?? 0} active apps
-                  </Text>
+                  {loadingStatic && !stats ? (
+                    <>
+                      <SkeletonBox width="55%" height={24} style={{ marginVertical: 4 }} />
+                      <SkeletonBox width="60%" height={12} />
+                    </>
+                  ) : (
+                    <>
+                      <Text style={[type.title, styles.kpiValue, { color: colors.text }]}>
+                        {stats?.avg_latency_ms ?? 0} ms
+                      </Text>
+                      <Text style={[type.caption, { color: colors.textTertiary }]}>
+                        {stats?.active_applications ?? 0} active apps
+                      </Text>
+                    </>
+                  )}
                 </Card>
 
                 <Card style={styles.kpiCard}>
                   <Text style={[type.caption, { color: colors.textSecondary }]}>
                     429 Rate Limits
                   </Text>
-                  <Text style={[type.title, styles.kpiValue, { color: colors.text }]}>
-                    {stats?.rate_limit_events ?? 0}
-                  </Text>
-                  <Text style={[type.caption, { color: colors.textTertiary }]}>
-                    {stats?.active_keys ?? 0} active keys
-                  </Text>
+                  {loadingStatic && !stats ? (
+                    <>
+                      <SkeletonBox width="45%" height={24} style={{ marginVertical: 4 }} />
+                      <SkeletonBox width="60%" height={12} />
+                    </>
+                  ) : (
+                    <>
+                      <Text style={[type.title, styles.kpiValue, { color: colors.text }]}>
+                        {stats?.rate_limit_events ?? 0}
+                      </Text>
+                      <Text style={[type.caption, { color: colors.textTertiary }]}>
+                        {stats?.active_keys ?? 0} active keys
+                      </Text>
+                    </>
+                  )}
                 </Card>
               </View>
 
@@ -298,7 +334,11 @@ export default function OverviewScreen() {
                   </View>
                 </View>
 
-                {chartData.length === 0 ? (
+                {loadingUsage && !usage ? (
+                  <SkeletonBox height={140} />
+                ) : usageError && !usage ? (
+                  <SectionError message={usageError} onRetry={loadUsage} />
+                ) : chartData.length === 0 ? (
                   <EmptyState
                     title="No traffic recorded"
                     description="Send requests through /v1/chat/completions to populate charts."
@@ -313,65 +353,76 @@ export default function OverviewScreen() {
               </Card>
 
               <SectionLabel>Usage by Model</SectionLabel>
-              <Card divided>
-                {(usage?.by_model || []).length === 0 ? (
-                  <View style={styles.emptyRow}>
-                    <Text style={[type.caption, { color: colors.textSecondary }]}>
-                      No model usage recorded in this window.
-                    </Text>
-                  </View>
-                ) : (
-                  (usage?.by_model || []).map((m) => (
-                    <View key={m.id} style={styles.listRow}>
-                      <View style={styles.listLeft}>
-                        <Text style={[type.label, { color: colors.text }]} numberOfLines={1}>
-                          {m.label}
-                        </Text>
-                        <Text style={[type.caption, { color: colors.textSecondary }]}>
-                          {m.requests.toLocaleString()} reqs · {m.tokens.toLocaleString()} tok
-                        </Text>
-                      </View>
+              {loadingUsage && !usage ? (
+                <SkeletonListCard rows={3} />
+              ) : (
+                <Card divided>
+                  {(usage?.by_model || []).length === 0 ? (
+                    <View style={styles.emptyRow}>
                       <Text style={[type.caption, { color: colors.textSecondary }]}>
-                        ${m.estimated_cost.toFixed(4)}
+                        No model usage recorded in this window.
                       </Text>
                     </View>
-                  ))
-                )}
-              </Card>
+                  ) : (
+                    (usage?.by_model || []).map((m) => (
+                      <View key={m.id} style={styles.listRow}>
+                        <View style={styles.listLeft}>
+                          <Text style={[type.label, { color: colors.text }]} numberOfLines={1}>
+                            {m.label}
+                          </Text>
+                          <Text style={[type.caption, { color: colors.textSecondary }]}>
+                            {m.requests.toLocaleString()} reqs · {m.tokens.toLocaleString()} tok
+                          </Text>
+                        </View>
+                        <Text style={[type.caption, { color: colors.textSecondary }]}>
+                          ${m.estimated_cost.toFixed(4)}
+                        </Text>
+                      </View>
+                    ))
+                  )}
+                </Card>
+              )}
             </>
           ) : (
             <>
               <SectionLabel>Upstream Provider Key Quotas</SectionLabel>
-              <Card divided>
-                {keys.length === 0 ? (
-                  <View style={styles.emptyRow}>
-                    <Text style={[type.caption, { color: colors.textSecondary }]}>
-                      No upstream keys configured.
-                    </Text>
-                  </View>
-                ) : (
-                  keys.map((k) => (
-                    <View key={k.id} style={styles.listRow}>
-                      <View style={styles.listLeft}>
-                        <Text style={[type.label, { color: colors.text }]} numberOfLines={1}>
-                          {k.label} ({k.key_hint})
-                        </Text>
-                        <Text style={[type.caption, { color: colors.textSecondary }]}>
-                          {provMap[k.provider_id] || "Provider"} · {k.estimated_tokens.toLocaleString()}
-                          {k.manual_quota_limit
-                            ? ` / ${k.manual_quota_limit.toLocaleString()}`
-                            : " / ∞"}{" "}
-                          tok · {k.rate_limit_events} 429s
-                        </Text>
-                      </View>
-                      <StatusBadge status={k.status} />
+              {loadingStatic && keys.length === 0 ? (
+                <SkeletonListCard rows={3} />
+              ) : (
+                <Card divided>
+                  {keys.length === 0 ? (
+                    <View style={styles.emptyRow}>
+                      <Text style={[type.caption, { color: colors.textSecondary }]}>
+                        No upstream keys configured.
+                      </Text>
                     </View>
-                  ))
-                )}
-              </Card>
+                  ) : (
+                    keys.map((k) => (
+                      <View key={k.id} style={styles.listRow}>
+                        <View style={styles.listLeft}>
+                          <Text style={[type.label, { color: colors.text }]} numberOfLines={1}>
+                            {k.label} ({k.key_hint})
+                          </Text>
+                          <Text style={[type.caption, { color: colors.textSecondary }]}>
+                            {provMap[k.provider_id] || "Provider"} · {k.estimated_tokens.toLocaleString()}
+                            {k.manual_quota_limit
+                              ? ` / ${k.manual_quota_limit.toLocaleString()}`
+                              : " / ∞"}{" "}
+                            tok · {k.rate_limit_events} 429s
+                          </Text>
+                        </View>
+                        <StatusBadge status={k.status} />
+                      </View>
+                    ))
+                  )}
+                </Card>
+              )}
 
               <SectionLabel>Application Rate Limits</SectionLabel>
-              <Card divided>
+              {loadingStatic && apps.length === 0 ? (
+                <SkeletonListCard rows={2} />
+              ) : (
+                <Card divided>
                 {apps.length === 0 ? (
                   <View style={styles.emptyRow}>
                     <Text style={[type.caption, { color: colors.textSecondary }]}>
@@ -395,12 +446,12 @@ export default function OverviewScreen() {
                     </View>
                   ))
                 )}
-              </Card>
+                </Card>
+              )}
             </>
           )}
         </ScrollView>
-      )}
-    </SafeAreaView>
+    </View>
   );
 }
 

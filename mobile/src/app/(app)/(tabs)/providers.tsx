@@ -1,6 +1,5 @@
 import React, { useCallback, useEffect, useState } from "react";
 import {
-  ActivityIndicator,
   Modal,
   Pressable,
   RefreshControl,
@@ -10,16 +9,16 @@ import {
   View,
 } from "react-native";
 import { useFocusEffect, useRouter } from "expo-router";
-import { SafeAreaView } from "react-native-safe-area-context";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import { apiRequest } from "../../../api/client";
 import { ProviderItem, ProviderKeyItem } from "../../../api/types";
 import { Button } from "../../../components/ui/Button";
-import { Card } from "../../../components/ui/Card";
+import { Card, SectionLabel } from "../../../components/ui/Card";
 import { EmptyState } from "../../../components/ui/EmptyState";
 import { Input } from "../../../components/ui/Input";
-import { ScreenHeader } from "../../../components/ui/ScreenHeader";
+import { SectionError, SkeletonListCard } from "../../../components/ui/Skeleton";
 import { StatusBadge } from "../../../components/ui/StatusBadge";
+import { useTopBarConfig } from "../../../context/TopBarContext";
 import { useToast } from "../../../context/ToastContext";
 import { useTheme } from "../../../theme/ThemeContext";
 import { radius, spacing, type } from "../../../theme/tokens";
@@ -96,43 +95,43 @@ export default function ProvidersScreen() {
     }
   }
 
-  return (
-    <SafeAreaView style={[styles.safe, { backgroundColor: colors.grouped }]} edges={["top"]}>
-      <ScreenHeader
-        title="Providers & Keys"
-        subtitle={`${providers.length} provider${providers.length === 1 ? "" : "s"}`}
-        right={
-          <Button title="Add" size="sm" onPress={() => setModalOpen(true)} />
-        }
-      />
+  useTopBarConfig(
+    () => ({
+      title: "Providers & Keys",
+      subtitle: `${providers.length} provider${providers.length === 1 ? "" : "s"}`,
+      actions: [
+        {
+          key: "add-provider",
+          label: "Add",
+          onPress: () => setModalOpen(true),
+        },
+      ],
+    }),
+    [providers.length]
+  );
 
-      {loading ? (
-        <View style={styles.center}>
-          <ActivityIndicator size="small" color={colors.textSecondary} />
-        </View>
-      ) : error && providers.length === 0 ? (
-        <EmptyState
-          title="Could not load providers"
-          description={error}
-          actionLabel="Retry"
-          onAction={loadData}
-        />
-      ) : (
-        <ScrollView
-          contentContainerStyle={styles.scroll}
-          showsVerticalScrollIndicator={false}
-          refreshControl={
-            <RefreshControl
-              refreshing={refreshing}
-              onRefresh={onRefresh}
-              tintColor={colors.textSecondary}
-            />
-          }
-        >
-          {providers.length === 0 ? (
-            <EmptyState
-              title="No providers configured"
-              description="Add a provider to store encrypted upstream API keys."
+  return (
+    <View style={[styles.safe, { backgroundColor: colors.grouped }]}>
+      <ScrollView
+        contentContainerStyle={styles.scroll}
+        showsVerticalScrollIndicator={false}
+        refreshControl={
+          <RefreshControl
+            refreshing={refreshing}
+            onRefresh={onRefresh}
+            tintColor={colors.textSecondary}
+          />
+        }
+      >
+        <SectionLabel>Upstream Providers</SectionLabel>
+        {loading && providers.length === 0 ? (
+          <SkeletonListCard rows={3} />
+        ) : error && providers.length === 0 ? (
+          <SectionError message={error} onRetry={loadData} />
+        ) : providers.length === 0 ? (
+          <EmptyState
+            title="No providers configured"
+            description="Add a provider to store encrypted upstream API keys."
               actionLabel="Add Provider"
               onAction={() => setModalOpen(true)}
             />
@@ -169,7 +168,6 @@ export default function ProvidersScreen() {
             </Card>
           )}
         </ScrollView>
-      )}
 
       <Modal
         visible={modalOpen}
@@ -256,7 +254,7 @@ export default function ProvidersScreen() {
           </Pressable>
         </Pressable>
       </Modal>
-    </SafeAreaView>
+    </View>
   );
 }
 

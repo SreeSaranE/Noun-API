@@ -6,9 +6,11 @@ import { radius, spacing, type } from "../../theme/tokens";
 interface InputProps extends TextInputProps {
   label?: string;
   error?: string;
+  right?: React.ReactNode;
+  inputRef?: React.RefObject<TextInput | null>;
 }
 
-export function Input({ label, error, style, ...props }: InputProps) {
+export function Input({ label, error, right, inputRef, style, ...props }: InputProps) {
   const { colors } = useTheme();
 
   return (
@@ -18,20 +20,28 @@ export function Input({ label, error, style, ...props }: InputProps) {
           {label}
         </Text>
       ) : null}
-      <TextInput
-        placeholderTextColor={colors.textTertiary}
+      <View
         style={[
-          type.body,
-          styles.input,
+          styles.inputRow,
           {
             backgroundColor: colors.surface,
             borderColor: error ? colors.danger : colors.separator,
-            color: colors.text,
           },
-          style,
         ]}
-        {...props}
-      />
+      >
+        <TextInput
+          ref={inputRef}
+          placeholderTextColor={colors.textTertiary}
+          style={[
+            type.body,
+            styles.input,
+            { color: colors.text },
+            style,
+          ]}
+          {...props}
+        />
+        {right ? <View style={styles.rightSlot}>{right}</View> : null}
+      </View>
       {error ? (
         <Text style={[type.caption, { color: colors.danger }]}>{error}</Text>
       ) : null}
@@ -46,10 +56,21 @@ const styles = StyleSheet.create({
   label: {
     fontWeight: "500",
   },
-  input: {
-    height: 42,
+  inputRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    minHeight: 44,
     borderRadius: radius.sm,
     borderWidth: StyleSheet.hairlineWidth,
+  },
+  input: {
+    flex: 1,
+    minHeight: 44,
     paddingHorizontal: spacing.sm + 4,
+  },
+  rightSlot: {
+    paddingRight: spacing.sm + 2,
+    justifyContent: "center",
+    alignItems: "center",
   },
 });

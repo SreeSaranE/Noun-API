@@ -1,12 +1,11 @@
 import React, { useState } from "react";
 import { ScrollView, StyleSheet, Text, View } from "react-native";
-import { SafeAreaView } from "react-native-safe-area-context";
 import * as Clipboard from "expo-clipboard";
 import { DEFAULT_API_URL } from "../../api/client";
 import { Button } from "../../components/ui/Button";
 import { Card, SectionLabel } from "../../components/ui/Card";
-import { ScreenHeader } from "../../components/ui/ScreenHeader";
 import { useAuth } from "../../context/AuthContext";
+import { useTopBarConfig } from "../../context/TopBarContext";
 import { useToast } from "../../context/ToastContext";
 import { useTheme } from "../../theme/ThemeContext";
 import { radius, spacing, type } from "../../theme/tokens";
@@ -71,9 +70,16 @@ for chunk in resp:
     "messages": [{"role": "user", "content": "Hello!"}]
   }'`;
 
+  useTopBarConfig(
+    () => ({
+      title: "API Docs",
+      subtitle: "OpenAI-compatible gateway quickstart",
+    }),
+    []
+  );
+
   return (
-    <SafeAreaView style={[styles.safe, { backgroundColor: colors.grouped }]} edges={["top"]}>
-      <ScreenHeader title="API Docs" subtitle="OpenAI-compatible gateway quickstart" />
+    <View style={[styles.safe, { backgroundColor: colors.grouped }]}>
 
       <ScrollView contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false}>
         <SectionLabel>Gateway Base URL</SectionLabel>
@@ -101,7 +107,7 @@ for chunk in resp:
           </View>
         </Card>
       </ScrollView>
-    </SafeAreaView>
+    </View>
   );
 }
 
