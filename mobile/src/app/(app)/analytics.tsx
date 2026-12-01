@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useState } from "react";
 import {
+  ActivityIndicator,
   Pressable,
   RefreshControl,
   ScrollView,
@@ -55,11 +56,13 @@ export default function AnalyticsScreen() {
   const [metric, setMetric] = useState<"requests" | "tokens">("requests");
   const [usage, setUsage] = useState<UsageResponse | null>(null);
   const [loading, setLoading] = useState(true);
+  const [fetching, setFetching] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const loadUsage = useCallback(async () => {
     try {
+      setFetching(true);
       setError(null);
       const data = await apiRequest<UsageResponse>(`/api/admin/analytics/usage?days=${days}`);
       setUsage(data);
@@ -69,6 +72,7 @@ export default function AnalyticsScreen() {
       pushToast(msg, "error");
     } finally {
       setLoading(false);
+      setFetching(false);
     }
   }, [days, pushToast]);
 
@@ -136,6 +140,10 @@ export default function AnalyticsScreen() {
               );
             })}
           </View>
+
+          {fetching && usage ? (
+            <ActivityIndicator size="small" color={colors.textSecondary} />
+          ) : null}
 
           <View
             style={[

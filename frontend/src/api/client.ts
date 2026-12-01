@@ -28,7 +28,7 @@ export async function checkBackendAvailable(url?: string, timeoutMs = 8000): Pro
   const controller = new AbortController();
   const timer = window.setTimeout(() => controller.abort(), timeoutMs);
   try {
-    const res = await fetch(`${target}/health`, {
+    const res = await fetch(`${target}/api/admin/auth/status`, {
       method: "GET",
       signal: controller.signal,
     });
