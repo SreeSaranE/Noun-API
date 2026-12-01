@@ -27,7 +27,7 @@ def test_production_rejects_default_secrets():
     from app.core.config import Settings
 
     with pytest.raises(ValueError, match="master_encryption_key".upper()):
-        Settings(environment="production")
+        Settings(_env_file=None, environment="production")
 
     prod = Settings(
         environment="production",

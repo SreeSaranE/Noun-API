@@ -6,6 +6,7 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import load_only
 
+from app.core.label_maps import get_label_maps
 from app.core.security import get_current_admin
 from app.db.models import (
     Application,
@@ -74,10 +75,7 @@ class RequestLogDetailResponse(RequestLogItem):
 async def _load_label_maps(
     db: AsyncSession,
 ) -> tuple[dict[str, str], dict[str, str], dict[str, str]]:
-    apps = dict((await db.execute(select(Application.id, Application.name))).all())
-    provs = dict((await db.execute(select(Provider.id, Provider.name))).all())
-    keys = dict((await db.execute(select(ProviderKey.id, ProviderKey.label))).all())
-    return apps, provs, keys
+    return await get_label_maps(db)
 
 
 @router.get("", response_model=RequestLogPageResponse)
@@ -92,7 +90,10 @@ async def list_request_logs(
     _: User = Depends(get_current_admin),
     db: AsyncSession = Depends(get_db),
 ) -> RequestLogPageResponse:
-    base_stmt = select(RequestLog).options(
+    base_stmt = select(
+        RequestLog,
+        func.count(RequestLog.id).over().label("total_count"),
+    ).options(
         load_only(
             RequestLog.id,
             RequestLog.application_id,
@@ -141,14 +142,17 @@ async def list_request_logs(
         base_stmt = base_stmt.where(f)
         count_stmt = count_stmt.where(f)
 
-    total = int((await db.scalar(count_stmt)) or 0)
-    rows = (
+    result_rows = (
         await db.execute(
             base_stmt.order_by(RequestLog.created_at.desc()).limit(limit).offset(offset)
         )
-    ).scalars().all()
-    if not rows:
+    ).all()
+    if not result_rows:
+        total = int((await db.scalar(count_stmt)) or 0) if offset > 0 else 0
         return RequestLogPageResponse(total=total, items=[])
+
+    total = int(result_rows[0].total_count or 0)
+    rows = [row[0] for row in result_rows]
 
     apps, provs, keys = await _load_label_maps(db)
 

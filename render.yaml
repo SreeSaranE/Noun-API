@@ -5,6 +5,7 @@ services:
     rootDir: backend
     dockerfilePath: ./Dockerfile
     plan: free
+    preDeployCommand: alembic upgrade head
     healthCheckPath: /health
     envVars:
       - key: ENVIRONMENT

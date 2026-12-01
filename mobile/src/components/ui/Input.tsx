@@ -7,7 +7,7 @@ interface InputProps extends TextInputProps {
   label?: string;
   error?: string;
   right?: React.ReactNode;
-  inputRef?: React.RefObject<TextInput | null>;
+  inputRef?: React.Ref<React.ComponentRef<typeof TextInput>>;
 }
 
 export function Input({ label, error, right, inputRef, style, ...props }: InputProps) {
