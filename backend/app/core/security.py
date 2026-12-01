@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.config import get_settings
 from app.db.models import User
 from app.db.session import get_db
+from app.gateway.cache import admin_user_cache, is_cache_hit
 
 _password_hasher = PasswordHasher()
 _bearer_scheme = HTTPBearer(auto_error=False)
@@ -75,11 +76,30 @@ async def get_current_admin(
             detail="Invalid or expired token",
         ) from exc
 
+    cached = admin_user_cache.get(str(user_id))
+    if is_cache_hit(cached):
+        if cached is None or not cached.is_active:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="User not found or inactive",
+            )
+        return cached
+
     result = await db.execute(select(User).where(User.id == user_id))
     user = result.scalar_one_or_none()
     if user is None or not user.is_active:
+        admin_user_cache.set(str(user_id), None, ttl=15.0)
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="User not found or inactive",
         )
-    return user
+
+    snapshot = User(
+        id=user.id,
+        email=user.email,
+        password_hash="",
+        role=user.role,
+        is_active=user.is_active,
+    )
+    admin_user_cache.set(str(user_id), snapshot)
+    return snapshot

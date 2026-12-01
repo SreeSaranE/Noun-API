@@ -116,16 +116,23 @@ async def resolve_route(
     provider: Provider | None = None
     upstream_model = model_requested
 
-    # 1. Check exact alias match
-    alias_res = await db.execute(select(Model).where(Model.alias == model_requested))
-    model_record = alias_res.scalar_one_or_none()
-    if model_record is not None:
+    # 1. Check exact alias match (JOIN Provider in 1 query)
+    alias_row = (
+        await db.execute(
+            select(Model, Provider)
+            .join(Provider, Model.provider_id == Provider.id)
+            .where(Model.alias == model_requested)
+            .limit(1)
+        )
+    ).first()
+    if alias_row is not None:
+        model_record, matched_provider = alias_row
         if not model_record.is_enabled:
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail={"error": {"message": f"Model '{model_requested}' is disabled", "type": "invalid_request_error"}},
             )
-        provider = await db.get(Provider, model_record.provider_id)
+        provider = matched_provider
         upstream_model = model_record.upstream_name
 
     # 2. Check provider_name/model_name format
@@ -152,22 +159,25 @@ async def resolve_route(
                     detail={"error": {"message": f"Model '{model_requested}' is disabled", "type": "invalid_request_error"}},
                 )
 
-    # 3. Check exact upstream_name match in model registry
+    # 3. Check exact upstream_name match in model registry (JOIN Provider in 1 query)
     if provider is None:
-        m_res = await db.execute(
-            select(Model)
-            .where(Model.upstream_name == model_requested)
-            .order_by(Model.is_enabled.desc(), Model.created_at.asc())
-            .limit(1)
-        )
-        model_record = m_res.scalars().first()
-        if model_record is not None:
+        m_row = (
+            await db.execute(
+                select(Model, Provider)
+                .join(Provider, Model.provider_id == Provider.id)
+                .where(Model.upstream_name == model_requested)
+                .order_by(Model.is_enabled.desc(), Model.created_at.asc())
+                .limit(1)
+            )
+        ).first()
+        if m_row is not None:
+            model_record, matched_provider = m_row
             if not model_record.is_enabled:
                 raise HTTPException(
                     status_code=status.HTTP_403_FORBIDDEN,
                     detail={"error": {"message": f"Model '{model_requested}' is disabled", "type": "invalid_request_error"}},
                 )
-            provider = await db.get(Provider, model_record.provider_id)
+            provider = matched_provider
             upstream_model = model_record.upstream_name
 
     # 4. Check routing policies

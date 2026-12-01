@@ -132,6 +132,6 @@ async def test_applications_models_and_routing_crud(client: AsyncClient):
     dup_r = await client.patch(
         f"/api/admin/routing/{r2_res.json()['id']}",
         headers=headers,
-        json={"name": "Default Fast"},
+        json={"name": "Fast Model Policy"},
     )
     assert dup_r.status_code == 409

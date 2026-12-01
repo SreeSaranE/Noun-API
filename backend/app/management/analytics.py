@@ -1,10 +1,12 @@
+import asyncio
 from datetime import timedelta
 
 from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel
 from sqlalchemy import case, func, select
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
+from app.core.label_maps import get_label_maps
 from app.core.security import get_current_admin
 from app.db.base import utc_now
 from app.db.models import Application, Provider, ProviderKey, RequestLog, User
@@ -56,46 +58,53 @@ async def get_overview(
     _: User = Depends(get_current_admin),
     db: AsyncSession = Depends(get_db),
 ) -> OverviewStatsResponse:
-    req_row = (
-        await db.execute(
-            select(
-                func.count(RequestLog.id),
-                func.coalesce(func.sum(RequestLog.total_tokens), 0),
-                func.coalesce(func.sum(RequestLog.estimated_cost), 0.0),
-                func.coalesce(func.avg(RequestLog.latency_ms), 0.0),
-            )
-        )
-    ).one()
+    req_agg = select(
+        func.count(RequestLog.id).label("total_requests"),
+        func.coalesce(
+            func.sum(case((RequestLog.status == "success", 1), else_=0)), 0
+        ).label("succ_requests"),
+        func.coalesce(func.sum(RequestLog.total_tokens), 0).label("total_tokens"),
+        func.coalesce(func.sum(RequestLog.estimated_cost), 0.0).label("estimated_cost"),
+        func.coalesce(func.avg(RequestLog.latency_ms), 0.0).label("avg_latency_ms"),
+    ).subquery()
 
-    succ_count = await db.scalar(
-        select(func.count(RequestLog.id)).where(RequestLog.status == "success")
-    )
-    active_apps = await db.scalar(
-        select(func.count(Application.id)).where(Application.is_active.is_(True))
-    )
-    active_providers = await db.scalar(
-        select(func.count(Provider.id)).where(Provider.is_enabled.is_(True))
-    )
-    active_keys = await db.scalar(
-        select(func.count(ProviderKey.id)).where(ProviderKey.status == "active")
-    )
-    rate_limits = await db.scalar(
+    stmt = select(
+        req_agg.c.total_requests,
+        req_agg.c.succ_requests,
+        req_agg.c.total_tokens,
+        req_agg.c.estimated_cost,
+        req_agg.c.avg_latency_ms,
+        select(func.count(Application.id))
+        .where(Application.is_active.is_(True))
+        .scalar_subquery()
+        .label("active_apps"),
+        select(func.count(Provider.id))
+        .where(Provider.is_enabled.is_(True))
+        .scalar_subquery()
+        .label("active_providers"),
+        select(func.count(ProviderKey.id))
+        .where(ProviderKey.status == "active")
+        .scalar_subquery()
+        .label("active_keys"),
         select(func.coalesce(func.sum(ProviderKey.rate_limit_events), 0))
+        .scalar_subquery()
+        .label("rate_limits"),
     )
+    row = (await db.execute(stmt)).one()
 
-    total_reqs = int(req_row[0] or 0)
-    succ_reqs = int(succ_count or 0)
+    total_reqs = int(row.total_requests or 0)
+    succ_reqs = int(row.succ_requests or 0)
     return OverviewStatsResponse(
         total_requests=total_reqs,
         successful_requests=succ_reqs,
         failed_requests=max(0, total_reqs - succ_reqs),
-        total_tokens=int(req_row[1] or 0),
-        estimated_cost=round(float(req_row[2] or 0.0), 6),
-        active_applications=int(active_apps or 0),
-        active_providers=int(active_providers or 0),
-        active_keys=int(active_keys or 0),
-        rate_limit_events=int(rate_limits or 0),
-        avg_latency_ms=round(float(req_row[3] or 0.0), 2),
+        total_tokens=int(row.total_tokens or 0),
+        estimated_cost=round(float(row.estimated_cost or 0.0), 6),
+        active_applications=int(row.active_apps or 0),
+        active_providers=int(row.active_providers or 0),
+        active_keys=int(row.active_keys or 0),
+        rate_limit_events=int(row.rate_limits or 0),
+        avg_latency_ms=round(float(row.avg_latency_ms or 0.0), 2),
     )
 
 
@@ -179,6 +188,44 @@ async def get_usage_analytics(
         .group_by(bucket_expr)
         .order_by(bucket_expr.asc())
     )
+    apps, providers, keys = await get_label_maps(db)
+
+    if dialect_name == "postgresql":
+        async_bind = AsyncEngine(db.get_bind())
+
+        async def _run_ts() -> list[TimeSeriesPoint]:
+            async with AsyncSession(bind=async_bind, expire_on_commit=False) as s:
+                rows = (await s.execute(ts_stmt)).all()
+            return [
+                TimeSeriesPoint(
+                    bucket=str(row.bucket),
+                    requests=int(row.requests or 0),
+                    errors=int(row.errors or 0),
+                    tokens=int(row.tokens or 0),
+                    avg_latency_ms=round(float(row.avg_latency_ms or 0.0), 2),
+                )
+                for row in rows
+            ]
+
+        async def _run_bd(col, default_id: str, lookup: dict[str, str] | None = None):
+            async with AsyncSession(bind=async_bind, expire_on_commit=False) as s:
+                return await _query_breakdown(s, col, filters, err_expr, default_id, lookup)
+
+        timeseries, by_provider, by_application, by_model, by_key = await asyncio.gather(
+            _run_ts(),
+            _run_bd(RequestLog.provider_id, "unknown", providers),
+            _run_bd(RequestLog.application_id, "unknown", apps),
+            _run_bd(RequestLog.model_requested, "unknown"),
+            _run_bd(RequestLog.provider_key_id, "none", keys),
+        )
+        return UsageAnalyticsResponse(
+            timeseries=timeseries,
+            by_provider=by_provider,
+            by_application=by_application,
+            by_model=by_model,
+            by_key=by_key,
+        )
+
     ts_rows = (await db.execute(ts_stmt)).all()
     timeseries = [
         TimeSeriesPoint(
@@ -190,11 +237,6 @@ async def get_usage_analytics(
         )
         for row in ts_rows
     ]
-
-    # Lookup maps for human-readable labels (only id + name/label columns)
-    providers = dict((await db.execute(select(Provider.id, Provider.name))).all())
-    apps = dict((await db.execute(select(Application.id, Application.name))).all())
-    keys = dict((await db.execute(select(ProviderKey.id, ProviderKey.label))).all())
 
     return UsageAnalyticsResponse(
         timeseries=timeseries,

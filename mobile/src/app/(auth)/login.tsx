@@ -27,8 +27,8 @@ export default function LoginScreen() {
   const { serverUrl, setupRequired, checkServer, login, setup } = useAuth();
   const { pushToast } = useToast();
 
-  const scrollRef = useRef<ScrollView>(null);
-  const passwordRef = useRef<TextInput>(null);
+  const scrollRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
+  const passwordRef = useRef<React.ComponentRef<typeof TextInput>>(null);
 
   const [url, setUrl] = useState(serverUrl || DEFAULT_API_URL);
   const [showServerUrl, setShowServerUrl] = useState(false);

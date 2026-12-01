@@ -179,6 +179,7 @@ async def test_concurrent_requests_and_rpm_limit(client: AsyncClient, db_session
 async def test_streaming_respects_max_concurrent_until_stream_ends(
     client: AsyncClient, db_session: AsyncSession
 ):
+    from fastapi import BackgroundTasks
     from app.db.models import Application
     from app.gateway.router import ChatCompletionRequest, chat_completions
 
@@ -204,6 +205,7 @@ async def test_streaming_respects_max_concurrent_until_stream_ends(
                 messages=[{"role": "user", "content": "hi"}],
                 stream=True,
             ),
+            background_tasks=BackgroundTasks(),
             app=db_app,
             db=db_session,
         )
@@ -254,7 +256,6 @@ async def test_streaming_cross_provider_fallback_uses_target_model(
 
     fallback = Provider(
         name="Google Stream FB",
-        slug="google-stream-fb",
         adapter_type="gemini",
         base_url="https://generativelanguage.googleapis.com/v1beta",
         is_enabled=True,

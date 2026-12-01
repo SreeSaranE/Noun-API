@@ -1,9 +1,11 @@
 import asyncio
+import importlib.util
 
 import httpx
 
 _shared_client: httpx.AsyncClient | None = None
 _shared_client_loop: asyncio.AbstractEventLoop | None = None
+_HTTP2_AVAILABLE = importlib.util.find_spec("h2") is not None
 
 
 def get_shared_http_client(timeout_seconds: float = 60.0) -> httpx.AsyncClient:
@@ -14,6 +16,7 @@ def get_shared_http_client(timeout_seconds: float = 60.0) -> httpx.AsyncClient:
         _shared_client = httpx.AsyncClient(
             timeout=timeout_seconds,
             follow_redirects=False,
+            http2=_HTTP2_AVAILABLE,
             limits=httpx.Limits(max_keepalive_connections=20, max_connections=100),
         )
         _shared_client_loop = loop

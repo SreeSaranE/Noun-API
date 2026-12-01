@@ -1,10 +1,13 @@
+import asyncio
 import logging
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 
-from fastapi import Depends, FastAPI, HTTPException, Request, status
+from fastapi import Depends, FastAPI, HTTPException, status
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.gzip import GZipMiddleware
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from app.core.config import get_settings
 from app.core.logging import configure_logging
@@ -12,6 +15,7 @@ from app.db.session import engine, get_db
 from app.gateway.cache import clear_all_gateway_caches
 from app.gateway.http_client import close_shared_http_client
 from app.gateway.router import router as gateway_router
+from app.gateway.warmup import warmup_gateway
 from app.management.analytics import router as analytics_router
 from app.management.applications import router as applications_router
 from app.management.auth import auth_rate_limiter
@@ -30,11 +34,67 @@ async def lifespan(_: FastAPI):
     settings = get_settings()
     configure_logging(settings.log_level)
     logger.info("Starting %s in %s mode", settings.app_name, settings.environment)
+    warmup_task = asyncio.create_task(warmup_gateway())
     yield
     logger.info("Shutting down %s", settings.app_name)
+    if not warmup_task.done():
+        warmup_task.cancel()
+        with suppress(asyncio.CancelledError):
+            await warmup_task
     clear_all_gateway_caches()
     await close_shared_http_client()
     await engine.dispose()
+
+
+class _AdminCacheInvalidationMiddleware:
+    """Pure ASGI middleware clearing gateway caches on /api/admin/* write requests."""
+
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
+        path = scope.get("path", "")
+        method = scope.get("method", "")
+        is_admin_write = path.startswith("/api/admin/") and method in (
+            "POST",
+            "PUT",
+            "PATCH",
+            "DELETE",
+        )
+        if not is_admin_write:
+            await self.app(scope, receive, send)
+            return
+
+        clear_all_gateway_caches()
+        status_code = 500
+
+        async def _send(message: Message) -> None:
+            nonlocal status_code
+            if message["type"] == "http.response.start":
+                status_code = int(message.get("status", 500))
+                if status_code < 400:
+                    clear_all_gateway_caches()
+            await send(message)
+
+        await self.app(scope, receive, _send)
+
+
+class _SafeGZipMiddleware:
+    """GZip middleware that bypasses streaming /v1/chat/completions to avoid SSE buffering."""
+
+    def __init__(self, app: ASGIApp, minimum_size: int = 1024) -> None:
+        self.app = app
+        self.gzip = GZipMiddleware(app, minimum_size=minimum_size)
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] == "http" and scope.get("path", "").startswith("/v1/chat/completions"):
+            await self.app(scope, receive, send)
+            return
+        await self.gzip(scope, receive, send)
 
 
 def create_app() -> FastAPI:
@@ -47,19 +107,8 @@ def create_app() -> FastAPI:
         lifespan=lifespan,
     )
 
-    @app.middleware("http")
-    async def invalidate_cache_on_admin_write(request: Request, call_next):
-        is_admin_write = (
-            request.url.path.startswith("/api/admin/")
-            and request.method in ("POST", "PUT", "PATCH", "DELETE")
-        )
-        if is_admin_write:
-            clear_all_gateway_caches()
-        response = await call_next(request)
-        if is_admin_write and response.status_code < 400:
-            clear_all_gateway_caches()
-        return response
-
+    app.add_middleware(_AdminCacheInvalidationMiddleware)
+    app.add_middleware(_SafeGZipMiddleware, minimum_size=1024)
     app.add_middleware(
         CORSMiddleware,
         allow_origins=settings.cors_origins_list,
