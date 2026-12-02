@@ -75,13 +75,14 @@ export default function RoutingScreen() {
     }
     setSaving(true);
     try {
+      const parsedRetries = Number.parseInt(maxRetries.trim(), 10);
       await apiRequest("/api/admin/routing", {
         method: "POST",
         body: JSON.stringify({
           name: name.trim(),
           model_pattern: pattern.trim(),
           primary_provider_id: primaryId,
-          max_retries: Number(maxRetries) || 3,
+          max_retries: Number.isNaN(parsedRetries) ? 3 : Math.max(0, parsedRetries),
         }),
       });
       setName("");

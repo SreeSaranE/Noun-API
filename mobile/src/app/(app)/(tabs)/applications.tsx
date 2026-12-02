@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useState } from "react";
 import {
   Modal,
   Pressable,
@@ -54,10 +54,6 @@ export default function ApplicationsScreen() {
       setLoading(false);
     }
   }, [pushToast]);
-
-  useEffect(() => {
-    loadApps();
-  }, [loadApps]);
 
   useFocusEffect(
     useCallback(() => {

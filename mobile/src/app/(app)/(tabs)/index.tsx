@@ -1,6 +1,5 @@
 import React, { useCallback, useEffect, useState } from "react";
 import {
-  Image,
   Pressable,
   RefreshControl,
   ScrollView,
@@ -8,8 +7,6 @@ import {
   Text,
   View,
 } from "react-native";
-import { useRouter } from "expo-router";
-import Ionicons from "@expo/vector-icons/Ionicons";
 import { apiRequest } from "../../../api/client";
 import {
   ApplicationItem,
@@ -29,7 +26,6 @@ import { useTheme } from "../../../theme/ThemeContext";
 import { radius, spacing, type } from "../../../theme/tokens";
 
 export default function OverviewScreen() {
-  const router = useRouter();
   const { colors } = useTheme();
   const { pushToast } = useToast();
 
@@ -457,9 +453,6 @@ export default function OverviewScreen() {
 
 const styles = StyleSheet.create({
   safe: { flex: 1 },
-  headerLogo: { width: 28, height: 28, borderRadius: 7 },
-  center: { flex: 1, alignItems: "center", justifyContent: "center" },
-  gearBtn: { width: 36, height: 36, alignItems: "center", justifyContent: "center" },
   scroll: { padding: spacing.md, paddingBottom: spacing.xl * 2 },
   controlsRow: {
     flexDirection: "row",

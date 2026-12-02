@@ -53,7 +53,11 @@ export default function LogDetailScreen() {
           <SkeletonListCard rows={4} />
         </View>
       ) : !detail ? (
-        <EmptyState title="Log not found" actionLabel="Go Back" onAction={() => router.back()} />
+        <EmptyState
+          title="Log not found"
+          actionLabel="Go Back"
+          onAction={() => (router.canGoBack() ? router.back() : router.replace("/logs"))}
+        />
       ) : (
         <ScrollView contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false}>
           <Card style={styles.summaryCard}>

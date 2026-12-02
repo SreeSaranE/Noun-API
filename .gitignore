@@ -1,6 +1,8 @@
 .env
 .env.*
 .env.1
+backup/
+plan/
 
 test/
 .venv/

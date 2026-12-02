@@ -1,6 +1,7 @@
 import { FormEvent, useState } from "react";
 import { Moon, Sun } from "lucide-react";
 import {
+  DEFAULT_BACKEND_URL,
   checkBackendAvailable,
   getBackendUrl,
   setBackendUrl as persistBackendUrl,
@@ -129,7 +130,7 @@ export function LoginPage() {
                   setBackendUrl(e.target.value);
                   if (urlError) setUrlError("");
                 }}
-                placeholder="https://api-manager-backend-z571.onrender.com"
+                placeholder={DEFAULT_BACKEND_URL}
               />
               {urlError && (
                 <p className="mt-1 text-[12px] text-rose-500">{urlError}</p>

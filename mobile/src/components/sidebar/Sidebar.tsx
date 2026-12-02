@@ -1,6 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
-  AccessibilityInfo,
   Animated,
   BackHandler,
   Easing,
@@ -16,6 +15,7 @@ import {
 import { usePathname, useRouter } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import Ionicons from "@expo/vector-icons/Ionicons";
+import { useReduceMotion } from "../../hooks/useReduceMotion";
 import { useTheme } from "../../theme/ThemeContext";
 import { spacing, type } from "../../theme/tokens";
 import { SidebarRow } from "./SidebarRows";
@@ -68,25 +68,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
   const [internalProgress] = useState(() => new Animated.Value(visible ? 1 : 0));
   const progress = externalProgress ?? internalProgress;
-  const [reduceMotion, setReduceMotion] = useState(false);
-
-  useEffect(() => {
-    let isMounted = true;
-    AccessibilityInfo.isReduceMotionEnabled()
-      .then((enabled) => {
-        if (isMounted) setReduceMotion(enabled);
-      })
-      .catch(() => {});
-
-    const sub = AccessibilityInfo.addEventListener("reduceMotionChanged", (enabled: boolean) => {
-      setReduceMotion(enabled);
-    });
-
-    return () => {
-      isMounted = false;
-      sub?.remove?.();
-    };
-  }, []);
+  const reduceMotion = useReduceMotion();
 
   const prevVisibleRef = useRef(false);
   useEffect(() => {

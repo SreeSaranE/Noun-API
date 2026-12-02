@@ -158,7 +158,8 @@ export default function AppDetailScreen() {
         try {
           await apiRequest(`/api/admin/applications/${app.id}`, { method: "DELETE" });
           pushToast("Application deleted", "info");
-          router.back();
+          if (router.canGoBack()) router.back();
+          else router.replace("/applications");
         } catch (err: any) {
           pushToast(err.message || "Failed to delete application", "error");
         }
@@ -206,7 +207,11 @@ export default function AppDetailScreen() {
           <SkeletonListCard rows={4} />
         </View>
       ) : !app ? (
-        <EmptyState title="Application not found" actionLabel="Go Back" onAction={() => router.back()} />
+        <EmptyState
+          title="Application not found"
+          actionLabel="Go Back"
+          onAction={() => (router.canGoBack() ? router.back() : router.replace("/applications"))}
+        />
       ) : (
         <ScrollView
           contentContainerStyle={styles.scroll}

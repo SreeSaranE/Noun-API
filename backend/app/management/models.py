@@ -26,7 +26,7 @@ class ModelCreateRequest(BaseModel):
 
 class ModelUpdateRequest(BaseModel):
     upstream_name: str | None = Field(default=None, min_length=1, max_length=160)
-    alias: str | None = None
+    alias: str | None = Field(default=None, max_length=160)
     is_enabled: bool | None = None
     context_limit: int | None = Field(default=None, ge=1)
     supports_streaming: bool | None = None

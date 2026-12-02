@@ -38,6 +38,12 @@ class _AuthRateLimiter:
         key = self._client_key(request, suffix)
         now = time.monotonic()
         cutoff = now - self.window_seconds
+        if len(self._attempts) > 1000:
+            stale_keys = [
+                k for k, dq in self._attempts.items() if not dq or dq[-1] < cutoff
+            ]
+            for stale_key in stale_keys:
+                self._attempts.pop(stale_key, None)
         window = self._attempts[key]
         while window and window[0] < cutoff:
             window.popleft()

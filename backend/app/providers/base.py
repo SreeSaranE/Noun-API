@@ -79,6 +79,7 @@ class BaseProviderAdapter(ABC):
         api_key: str,
         model: str,
         payload: dict[str, Any],
+        timeout: float | None = None,
     ) -> ChatCompletionResult:
         """Execute a non-streaming chat completion request."""
 
@@ -90,6 +91,7 @@ class BaseProviderAdapter(ABC):
         api_key: str,
         model: str,
         payload: dict[str, Any],
+        timeout: float | None = None,
     ) -> AsyncIterator[StreamChunk]:
         """Execute a streaming chat completion request yielding OpenAI-compatible SSE chunks."""
 

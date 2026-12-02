@@ -13,7 +13,7 @@
     "android": {
       "package": "com.nounapi.mobile",
       "adaptiveIcon": {
-        "backgroundColor": "#0B0C10",
+        "backgroundColor": "#FFFFFF",
         "foregroundImage": "./assets/adaptive-icon.png"
       },
       "predictiveBackGestureEnabled": false

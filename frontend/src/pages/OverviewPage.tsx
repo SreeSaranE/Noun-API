@@ -138,9 +138,17 @@ export function OverviewPage() {
   }, [loadStatic]);
 
   useEffect(() => {
+    let cancelled = false;
     apiRequest<UsageResponse>(`/api/admin/analytics/usage?days=${days}`)
-      .then(setUsage)
-      .catch((err: any) => pushToast(err.message || "Failed to load usage", "error"));
+      .then((res) => {
+        if (!cancelled) setUsage(res);
+      })
+      .catch((err: any) => {
+        if (!cancelled) pushToast(err.message || "Failed to load usage", "error");
+      });
+    return () => {
+      cancelled = true;
+    };
   }, [days, pushToast]);
 
   if (loading) {

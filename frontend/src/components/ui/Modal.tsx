@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useEffect } from "react";
 import { X } from "lucide-react";
 
 interface ModalProps {
@@ -16,6 +16,15 @@ export function Modal({
   maxWidth = "max-w-lg",
   children,
 }: ModalProps) {
+  useEffect(() => {
+    if (!open) return;
+    function onKeyDown(e: KeyboardEvent) {
+      if (e.key === "Escape") onClose();
+    }
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [open, onClose]);
+
   if (!open) return null;
 
   return (
@@ -24,6 +33,9 @@ export function Modal({
       onClick={onClose}
     >
       <div
+        role="dialog"
+        aria-modal="true"
+        aria-label={title || "Dialog"}
         className={`w-full ${maxWidth} max-h-[85vh] overflow-y-auto rounded-2xl border border-[var(--separator)] bg-[var(--card)] p-6 text-[var(--text)] shadow-xl`}
         onClick={(e) => e.stopPropagation()}
       >

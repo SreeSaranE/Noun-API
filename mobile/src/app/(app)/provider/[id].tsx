@@ -9,7 +9,6 @@ import {
   View,
 } from "react-native";
 import { useLocalSearchParams, useRouter } from "expo-router";
-import Ionicons from "@expo/vector-icons/Ionicons";
 import { apiRequest } from "../../../api/client";
 import { ProviderItem, ProviderKeyItem } from "../../../api/types";
 import { Button } from "../../../components/ui/Button";
@@ -150,7 +149,8 @@ export default function ProviderDetailScreen() {
             method: "DELETE",
           });
           pushToast("Provider deleted", "info");
-          router.back();
+          if (router.canGoBack()) router.back();
+          else router.replace("/providers");
         } catch (err: any) {
           pushToast(err.message || "Failed to delete provider", "error");
         }
@@ -195,7 +195,11 @@ export default function ProviderDetailScreen() {
           <SkeletonListCard rows={4} />
         </View>
       ) : !provider ? (
-        <EmptyState title="Provider not found" actionLabel="Go Back" onAction={() => router.back()} />
+        <EmptyState
+          title="Provider not found"
+          actionLabel="Go Back"
+          onAction={() => (router.canGoBack() ? router.back() : router.replace("/providers"))}
+        />
       ) : (
         <ScrollView
           contentContainerStyle={styles.scroll}

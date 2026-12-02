@@ -4,7 +4,6 @@ interface SidebarContextValue {
   visible: boolean;
   openSidebar: () => void;
   closeSidebar: () => void;
-  toggleSidebar: () => void;
 }
 
 const SidebarContext = createContext<SidebarContextValue | null>(null);
@@ -14,11 +13,10 @@ export function SidebarProvider({ children }: { children: React.ReactNode }) {
 
   const openSidebar = useCallback(() => setVisible(true), []);
   const closeSidebar = useCallback(() => setVisible(false), []);
-  const toggleSidebar = useCallback(() => setVisible((prev) => !prev), []);
 
   const value = useMemo(
-    () => ({ visible, openSidebar, closeSidebar, toggleSidebar }),
-    [visible, openSidebar, closeSidebar, toggleSidebar]
+    () => ({ visible, openSidebar, closeSidebar }),
+    [visible, openSidebar, closeSidebar]
   );
 
   return <SidebarContext.Provider value={value}>{children}</SidebarContext.Provider>;

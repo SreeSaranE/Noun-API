@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import { apiRequest } from "../api/client";
 import { StatusBadge } from "../components/StatusBadge";
 import { Button } from "../components/ui/Button";
@@ -67,27 +67,27 @@ export function LogsPage() {
     return () => clearTimeout(timer);
   }, [searchInput]);
 
-  const loadLogs = useCallback(async () => {
-    try {
-      const params = new URLSearchParams({
-        limit: String(pageSize),
-        offset: String(offset),
-      });
-      if (search) params.set("search", search);
-      if (statusFilter) params.set("status", statusFilter);
-      const res = await apiRequest<{ total: number; items: LogItem[] }>(
-        `/api/admin/logs?${params.toString()}`
-      );
-      setLogs(res.items);
-      setTotal(res.total);
-    } catch (err: any) {
-      pushToast(err.message, "error");
-    }
-  }, [offset, pushToast, search, statusFilter]);
-
   useEffect(() => {
-    loadLogs();
-  }, [loadLogs]);
+    let cancelled = false;
+    const params = new URLSearchParams({
+      limit: String(pageSize),
+      offset: String(offset),
+    });
+    if (search) params.set("search", search);
+    if (statusFilter) params.set("status", statusFilter);
+    apiRequest<{ total: number; items: LogItem[] }>(`/api/admin/logs?${params.toString()}`)
+      .then((res) => {
+        if (cancelled) return;
+        setLogs(res.items);
+        setTotal(res.total);
+      })
+      .catch((err: any) => {
+        if (!cancelled) pushToast(err.message || "Failed to load logs", "error");
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [offset, pushToast, search, statusFilter]);
 
   async function openDetail(id: string) {
     try {
@@ -240,8 +240,9 @@ export function LogsPage() {
                   className="rounded-xl border border-[var(--separator)] bg-[var(--surface)] p-3 text-[13px]"
                 >
                   <div className="text-[var(--text)]">
-                    Attempt #{a.attempt_number}: {a.provider_name} ({a.provider_key_label}) —
-                    HTTP {a.http_status} · {a.latency_ms} ms
+                    Attempt #{a.attempt_number}: {a.provider_name ?? "—"} (
+                    {a.provider_key_label ?? "—"}) — HTTP {a.http_status ?? "N/A"} ·{" "}
+                    {a.latency_ms} ms
                   </div>
                   {a.error_detail && (
                     <div className="mt-1 text-[var(--danger)]">{a.error_detail}</div>

@@ -240,6 +240,18 @@ async def update_application(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Application not found")
 
     if body.name is not None:
+        if body.name != app.name:
+            existing = await db.scalar(
+                select(Application).where(
+                    Application.name == body.name,
+                    Application.id != application_id,
+                )
+            )
+            if existing is not None:
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail="An application with this name already exists",
+                )
         app.name = body.name
     if "description" in body.model_fields_set:
         app.description = body.description
