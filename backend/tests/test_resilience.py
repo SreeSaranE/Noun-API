@@ -180,6 +180,7 @@ async def test_streaming_respects_max_concurrent_until_stream_ends(
     client: AsyncClient, db_session: AsyncSession
 ):
     from fastapi import BackgroundTasks
+
     from app.db.models import Application
     from app.gateway.router import ChatCompletionRequest, chat_completions
 

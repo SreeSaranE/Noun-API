@@ -273,7 +273,12 @@ async def execute_chat_completion(
 
             try:
                 result = await adapter.chat_completion(
-                    http, provider.base_url, raw_key, target_model, payload
+                    http,
+                    provider.base_url,
+                    raw_key,
+                    target_model,
+                    payload,
+                    timeout=route.timeout_seconds,
                 )
                 attempt_ms = int((time.perf_counter() - attempt_start) * 1000)
                 total_ms = int((time.perf_counter() - started) * 1000)
@@ -510,7 +515,12 @@ async def prepare_stream_and_execute(
 
             try:
                 candidate_gen = adapter.stream_chat_completion(
-                    http_client, provider.base_url, raw_key, target_model, payload
+                    http_client,
+                    provider.base_url,
+                    raw_key,
+                    target_model,
+                    payload,
+                    timeout=route.timeout_seconds,
                 )
                 first_chunk = await candidate_gen.__anext__()
                 first_chunk_sse = first_chunk.sse_line
@@ -625,6 +635,7 @@ async def prepare_stream_and_execute(
                 completed_at=utc_now(),
             )
         )
+        await db.flush()
         db.add_all(attempts)
         await touch_app_and_key_if_due(db, app.id, getattr(app, "_authenticated_key_id", None))
         await db.commit()

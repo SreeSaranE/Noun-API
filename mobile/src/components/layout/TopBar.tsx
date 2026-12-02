@@ -16,7 +16,15 @@ export function TopBar() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
 
-  const handleBack = config.onBack ?? (() => router.back());
+  const handleBack =
+    config.onBack ??
+    (() => {
+      if (router.canGoBack()) {
+        router.back();
+      } else {
+        router.replace("/");
+      }
+    });
 
   return (
     <View

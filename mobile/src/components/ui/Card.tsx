@@ -1,6 +1,5 @@
 import React from "react";
 import {
-  Pressable,
   StyleProp,
   StyleSheet,
   Switch,
@@ -53,45 +52,6 @@ export function SectionLabel({ children }: { children: string }) {
     <Text style={[type.caption, styles.sectionLabel, { color: colors.textSecondary }]}>
       {children.toUpperCase()}
     </Text>
-  );
-}
-
-export function NavRow({
-  icon,
-  title,
-  subtitle,
-  onPress,
-  rightText,
-}: {
-  icon: keyof typeof Ionicons.glyphMap;
-  title: string;
-  subtitle?: string;
-  rightText?: string;
-  onPress: () => void;
-}) {
-  const { colors } = useTheme();
-  return (
-    <Pressable
-      onPress={onPress}
-      accessibilityRole="button"
-      style={({ pressed }) => [styles.navRow, { opacity: pressed ? 0.6 : 1 }]}
-    >
-      <View style={[styles.navIcon, { backgroundColor: colors.surface }]}>
-        <Ionicons name={icon} size={18} color={colors.text} />
-      </View>
-      <View style={styles.navText}>
-        <Text style={[type.body, { color: colors.text }]}>{title}</Text>
-        {subtitle ? (
-          <Text style={[type.caption, { color: colors.textSecondary }]} numberOfLines={1}>
-            {subtitle}
-          </Text>
-        ) : null}
-      </View>
-      {rightText ? (
-        <Text style={[type.caption, { color: colors.textTertiary }]}>{rightText}</Text>
-      ) : null}
-      <Ionicons name="chevron-forward" size={18} color={colors.textTertiary} />
-    </Pressable>
   );
 }
 

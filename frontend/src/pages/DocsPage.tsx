@@ -1,6 +1,6 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Check, Copy } from "lucide-react";
-import { API_BASE_URL } from "../api/client";
+import { getBackendUrl } from "../api/client";
 import { Button } from "../components/ui/Button";
 import { Card } from "../components/ui/Card";
 import { PageHeader } from "../components/ui/PageHeader";
@@ -17,13 +17,21 @@ import { useToast } from "../context/ToastContext";
 function CodeBlock({ title, code }: { title: string; code: string }) {
   const { pushToast } = useToast();
   const [copied, setCopied] = useState(false);
+  const timerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (timerRef.current !== null) window.clearTimeout(timerRef.current);
+    };
+  }, []);
 
   async function handleCopy() {
     try {
       await navigator.clipboard.writeText(code);
       setCopied(true);
       pushToast("Copied to clipboard", "success");
-      setTimeout(() => setCopied(false), 1800);
+      if (timerRef.current !== null) window.clearTimeout(timerRef.current);
+      timerRef.current = window.setTimeout(() => setCopied(false), 1800);
     } catch {
       pushToast("Failed to copy", "error");
     }
@@ -53,7 +61,8 @@ function CodeBlock({ title, code }: { title: string; code: string }) {
 }
 
 export function DocsPage() {
-  const curlChat = `curl -X POST "${API_BASE_URL}/v1/chat/completions" \\
+  const baseUrl = getBackendUrl();
+  const curlChat = `curl -X POST "${baseUrl}/v1/chat/completions" \\
   -H "Authorization: Bearer am_YOUR_APPLICATION_KEY" \\
   -H "Content-Type: application/json" \\
   -d '{
@@ -62,13 +71,13 @@ export function DocsPage() {
     "stream": false
   }'`;
 
-  const curlModels = `curl "${API_BASE_URL}/v1/models" \\
+  const curlModels = `curl "${baseUrl}/v1/models" \\
   -H "Authorization: Bearer am_YOUR_APPLICATION_KEY"`;
 
   const pythonExample = `from openai import OpenAI
 
 client = OpenAI(
-    base_url="${API_BASE_URL}/v1",
+    base_url="${baseUrl}/v1",
     api_key="am_YOUR_APPLICATION_KEY",
 )
 
@@ -83,7 +92,7 @@ for chunk in resp:
   const jsExample = `import OpenAI from "openai";
 
 const client = new OpenAI({
-  baseURL: "${API_BASE_URL}/v1",
+  baseURL: "${baseUrl}/v1",
   apiKey: "am_YOUR_APPLICATION_KEY",
 });
 
@@ -106,7 +115,7 @@ console.log(resp.choices[0]?.message?.content);`;
         <div className="flex flex-wrap items-center justify-between gap-2 p-4">
           <span className="font-medium text-[var(--text)]">Base URL</span>
           <code className="font-mono text-[13px] text-[var(--accent)]">
-            {API_BASE_URL}/v1
+            {baseUrl}/v1
           </code>
         </div>
         <div className="flex flex-wrap items-center justify-between gap-2 p-4">

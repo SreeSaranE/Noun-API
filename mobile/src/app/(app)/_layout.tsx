@@ -1,6 +1,5 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useMemo, useRef, useState } from "react";
 import {
-  AccessibilityInfo,
   Animated,
   Easing,
   PanResponder,
@@ -12,6 +11,7 @@ import { TopBar } from "../../components/layout/TopBar";
 import { Sidebar } from "../../components/sidebar/Sidebar";
 import { SidebarProvider, useSidebar } from "../../context/SidebarContext";
 import { TopBarProvider, useTopBarState } from "../../context/TopBarContext";
+import { useReduceMotion } from "../../hooks/useReduceMotion";
 import { useTheme } from "../../theme/ThemeContext";
 
 function AppShell() {
@@ -24,25 +24,7 @@ function AppShell() {
 
   const progress = useRef(new Animated.Value(0)).current;
   const [dragging, setDragging] = useState(false);
-  const [reduceMotion, setReduceMotion] = useState(false);
-
-  useEffect(() => {
-    let isMounted = true;
-    AccessibilityInfo.isReduceMotionEnabled()
-      .then((enabled) => {
-        if (isMounted) setReduceMotion(enabled);
-      })
-      .catch(() => {});
-
-    const sub = AccessibilityInfo.addEventListener("reduceMotionChanged", (enabled: boolean) => {
-      setReduceMotion(enabled);
-    });
-
-    return () => {
-      isMounted = false;
-      sub?.remove?.();
-    };
-  }, []);
+  const reduceMotion = useReduceMotion();
 
   const openPanResponder = useMemo(
     () =>

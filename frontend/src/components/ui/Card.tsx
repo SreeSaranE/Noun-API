@@ -14,19 +14,3 @@ export function Card({ children, className = "" }: CardProps) {
     </div>
   );
 }
-
-export function SectionLabel({
-  children,
-  className = "",
-}: {
-  children: string;
-  className?: string;
-}) {
-  return (
-    <h2
-      className={`text-[13px] font-medium uppercase tracking-[0.5px] text-[var(--text-secondary)] ${className}`}
-    >
-      {children}
-    </h2>
-  );
-}

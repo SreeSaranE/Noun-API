@@ -75,8 +75,11 @@ def _build_gemini_payload(payload: dict[str, Any]) -> dict[str, Any]:
         gen_config["temperature"] = payload["temperature"]
     if payload.get("top_p") is not None:
         gen_config["topP"] = payload["top_p"]
-    if payload.get("max_tokens") is not None:
-        gen_config["maxOutputTokens"] = payload["max_tokens"]
+    max_output_tokens = payload.get("max_tokens")
+    if max_output_tokens is None:
+        max_output_tokens = payload.get("max_completion_tokens")
+    if max_output_tokens is not None:
+        gen_config["maxOutputTokens"] = max_output_tokens
     if payload.get("stop") is not None:
         stop = payload["stop"]
         gen_config["stopSequences"] = stop if isinstance(stop, list) else [stop]
@@ -184,10 +187,14 @@ class GeminiAdapter(BaseProviderAdapter):
         api_key: str,
         model: str,
         payload: dict[str, Any],
+        timeout: float | None = None,
     ) -> ChatCompletionResult:
         url = f"{base_url.rstrip('/')}/models/{model}:generateContent"
         gemini_body = _build_gemini_payload(payload)
-        resp = await client.post(url, headers=self._headers(api_key), json=gemini_body)
+        req_timeout = timeout if timeout is not None else httpx.USE_CLIENT_DEFAULT
+        resp = await client.post(
+            url, headers=self._headers(api_key), json=gemini_body, timeout=req_timeout
+        )
 
         if resp.status_code >= 400:
             raise self.classify_error(resp.status_code, resp.text, resp.headers)
@@ -229,14 +236,16 @@ class GeminiAdapter(BaseProviderAdapter):
         api_key: str,
         model: str,
         payload: dict[str, Any],
+        timeout: float | None = None,
     ) -> AsyncIterator[StreamChunk]:
         url = f"{base_url.rstrip('/')}/models/{model}:streamGenerateContent?alt=sse"
         gemini_body = _build_gemini_payload(payload)
         completion_id = f"chatcmpl-{uuid.uuid4().hex[:16]}"
         created = int(time.time())
+        req_timeout = timeout if timeout is not None else httpx.USE_CLIENT_DEFAULT
 
         async with client.stream(
-            "POST", url, headers=self._headers(api_key), json=gemini_body
+            "POST", url, headers=self._headers(api_key), json=gemini_body, timeout=req_timeout
         ) as resp:
             if resp.status_code >= 400:
                 body_bytes = await resp.aread()

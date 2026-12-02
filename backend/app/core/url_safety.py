@@ -14,9 +14,12 @@ _BLOCKED_HOSTNAMES = {
 
 
 def _is_disallowed_ip(ip_obj: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
-    if isinstance(ip_obj, ipaddress.IPv6Address) and ip_obj.ipv4_mapped is not None:
-        if _is_disallowed_ip(ip_obj.ipv4_mapped):
-            return True
+    if (
+        isinstance(ip_obj, ipaddress.IPv6Address)
+        and ip_obj.ipv4_mapped is not None
+        and _is_disallowed_ip(ip_obj.ipv4_mapped)
+    ):
+        return True
     return (
         ip_obj.is_private
         or ip_obj.is_loopback
@@ -45,12 +48,7 @@ def validate_provider_base_url(url: str) -> str:
     if not hostname:
         raise ValueError("base_url must include a valid hostname")
 
-    if (
-        hostname in _BLOCKED_HOSTNAMES
-        or hostname.endswith(".local")
-        or hostname.endswith(".internal")
-        or hostname.endswith(".localhost")
-    ):
+    if hostname in _BLOCKED_HOSTNAMES or hostname.endswith((".local", ".internal", ".localhost")):
         raise ValueError("base_url hostname is not allowed")
 
     try:

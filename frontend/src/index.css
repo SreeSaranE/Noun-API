@@ -3,7 +3,6 @@
 @custom-variant dark (&:where(.dark, .dark *));
 
 :root {
-  --bg: #ffffff;
   --surface: #f4f4f5;
   --grouped: #f4f4f5;
   --card: #ffffff;
@@ -22,7 +21,6 @@
 }
 
 .dark {
-  --bg: #0b0c10;
   --surface: #18181b;
   --grouped: #0b0c10;
   --card: #18181b;

@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { ScrollView, StyleSheet, Text, View } from "react-native";
 import * as Clipboard from "expo-clipboard";
 import { DEFAULT_API_URL } from "../../api/client";
@@ -14,12 +14,20 @@ function CodeCard({ title, code }: { title: string; code: string }) {
   const { colors } = useTheme();
   const { pushToast } = useToast();
   const [copied, setCopied] = useState(false);
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (timerRef.current) clearTimeout(timerRef.current);
+    };
+  }, []);
 
   async function handleCopy() {
     await Clipboard.setStringAsync(code);
     setCopied(true);
     pushToast("Copied to clipboard", "success");
-    setTimeout(() => setCopied(false), 1800);
+    if (timerRef.current) clearTimeout(timerRef.current);
+    timerRef.current = setTimeout(() => setCopied(false), 1800);
   }
 
   return (

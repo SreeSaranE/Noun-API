@@ -69,15 +69,25 @@ export function AnalyticsPage() {
   }, [pushToast]);
 
   useEffect(() => {
+    let cancelled = false;
     setLoading(true);
     const params = new URLSearchParams({ days: String(days) });
     if (appFilter) params.set("application_id", appFilter);
     if (providerFilter) params.set("provider_id", providerFilter);
     if (statusFilter) params.set("status", statusFilter);
     apiRequest<UsageData>(`/api/admin/analytics/usage?${params.toString()}`)
-      .then(setData)
-      .catch((err) => pushToast(err.message, "error"))
-      .finally(() => setLoading(false));
+      .then((res) => {
+        if (!cancelled) setData(res);
+      })
+      .catch((err: any) => {
+        if (!cancelled) pushToast(err.message || "Failed to load analytics", "error");
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
   }, [appFilter, days, providerFilter, pushToast, statusFilter]);
 
   const series = data?.timeseries || [];

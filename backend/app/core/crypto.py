@@ -1,9 +1,9 @@
 import base64
-from functools import lru_cache
 import hashlib
 import hmac
 import os
 import secrets
+from functools import lru_cache
 
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 

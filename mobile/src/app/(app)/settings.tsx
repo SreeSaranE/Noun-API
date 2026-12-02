@@ -95,23 +95,25 @@ export default function SettingsScreen() {
             <Input
               label="Gateway Timeout (seconds)"
               value={String(settings.gateway_default_timeout_seconds)}
-              onChangeText={(v) =>
+              onChangeText={(v) => {
+                const n = Number(v);
                 setSettings({
                   ...settings,
-                  gateway_default_timeout_seconds: Number(v) || 60,
-                })
-              }
+                  gateway_default_timeout_seconds: Number.isFinite(n) && n >= 0 ? n : 0,
+                });
+              }}
               keyboardType="numeric"
             />
             <Input
               label="Default 429 Cooldown (seconds)"
               value={String(settings.gateway_default_cooldown_seconds)}
-              onChangeText={(v) =>
+              onChangeText={(v) => {
+                const n = Number(v);
                 setSettings({
                   ...settings,
-                  gateway_default_cooldown_seconds: Number(v) || 60,
-                })
-              }
+                  gateway_default_cooldown_seconds: Number.isFinite(n) && n >= 0 ? n : 0,
+                });
+              }}
               keyboardType="numeric"
             />
             <Button title="Save Settings" loading={saving} onPress={saveGatewaySettings} />

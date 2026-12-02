@@ -8,14 +8,7 @@ from sqlalchemy.orm import load_only
 
 from app.core.label_maps import get_label_maps
 from app.core.security import get_current_admin
-from app.db.models import (
-    Application,
-    Provider,
-    ProviderKey,
-    RequestAttempt,
-    RequestLog,
-    User,
-)
+from app.db.models import RequestAttempt, RequestLog, User
 from app.db.session import get_db
 
 router = APIRouter(prefix="/api/admin/logs", tags=["admin-logs"])
@@ -72,10 +65,37 @@ class RequestLogDetailResponse(RequestLogItem):
     attempts: list[AttemptItem]
 
 
-async def _load_label_maps(
-    db: AsyncSession,
-) -> tuple[dict[str, str], dict[str, str], dict[str, str]]:
-    return await get_label_maps(db)
+def _to_log_item(
+    row: RequestLog,
+    apps: dict[str, str],
+    provs: dict[str, str],
+    keys: dict[str, str],
+) -> RequestLogItem:
+    return RequestLogItem(
+        id=row.id,
+        application_id=row.application_id,
+        application_name=apps.get(row.application_id) if row.application_id else None,
+        provider_id=row.provider_id,
+        provider_name=provs.get(row.provider_id) if row.provider_id else None,
+        provider_key_id=row.provider_key_id,
+        provider_key_label=keys.get(row.provider_key_id) if row.provider_key_id else None,
+        model_requested=row.model_requested,
+        model_resolved=row.model_resolved,
+        status=row.status,
+        http_status=row.http_status,
+        error_type=row.error_type,
+        error_message=row.error_message,
+        latency_ms=row.latency_ms,
+        input_tokens=row.input_tokens,
+        output_tokens=row.output_tokens,
+        total_tokens=row.total_tokens,
+        estimated_cost=row.estimated_cost,
+        retry_count=row.retry_count,
+        failover_occurred=row.failover_occurred,
+        is_streaming=row.is_streaming,
+        created_at=row.created_at,
+        completed_at=row.completed_at,
+    )
 
 
 @router.get("", response_model=RequestLogPageResponse)
@@ -154,36 +174,9 @@ async def list_request_logs(
     total = int(result_rows[0].total_count or 0)
     rows = [row[0] for row in result_rows]
 
-    apps, provs, keys = await _load_label_maps(db)
+    apps, provs, keys = await get_label_maps(db)
 
-    items = [
-        RequestLogItem(
-            id=r.id,
-            application_id=r.application_id,
-            application_name=apps.get(r.application_id) if r.application_id else None,
-            provider_id=r.provider_id,
-            provider_name=provs.get(r.provider_id) if r.provider_id else None,
-            provider_key_id=r.provider_key_id,
-            provider_key_label=keys.get(r.provider_key_id) if r.provider_key_id else None,
-            model_requested=r.model_requested,
-            model_resolved=r.model_resolved,
-            status=r.status,
-            http_status=r.http_status,
-            error_type=r.error_type,
-            error_message=r.error_message,
-            latency_ms=r.latency_ms,
-            input_tokens=r.input_tokens,
-            output_tokens=r.output_tokens,
-            total_tokens=r.total_tokens,
-            estimated_cost=r.estimated_cost,
-            retry_count=r.retry_count,
-            failover_occurred=r.failover_occurred,
-            is_streaming=r.is_streaming,
-            created_at=r.created_at,
-            completed_at=r.completed_at,
-        )
-        for r in rows
-    ]
+    items = [_to_log_item(r, apps, provs, keys) for r in rows]
     return RequestLogPageResponse(total=total, items=items)
 
 
@@ -197,7 +190,7 @@ async def get_request_log_detail(
     if row is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Request log not found")
 
-    apps, provs, keys = await _load_label_maps(db)
+    apps, provs, keys = await get_label_maps(db)
 
     att_rows = (
         await db.execute(
@@ -224,30 +217,9 @@ async def get_request_log_detail(
         for a in att_rows
     ]
 
+    base_item = _to_log_item(row, apps, provs, keys)
     return RequestLogDetailResponse(
-        id=row.id,
-        application_id=row.application_id,
-        application_name=apps.get(row.application_id) if row.application_id else None,
-        provider_id=row.provider_id,
-        provider_name=provs.get(row.provider_id) if row.provider_id else None,
-        provider_key_id=row.provider_key_id,
-        provider_key_label=keys.get(row.provider_key_id) if row.provider_key_id else None,
-        model_requested=row.model_requested,
-        model_resolved=row.model_resolved,
-        status=row.status,
-        http_status=row.http_status,
-        error_type=row.error_type,
-        error_message=row.error_message,
-        latency_ms=row.latency_ms,
-        input_tokens=row.input_tokens,
-        output_tokens=row.output_tokens,
-        total_tokens=row.total_tokens,
-        estimated_cost=row.estimated_cost,
-        retry_count=row.retry_count,
-        failover_occurred=row.failover_occurred,
-        is_streaming=row.is_streaming,
-        created_at=row.created_at,
-        completed_at=row.completed_at,
+        **base_item.model_dump(),
         request_payload=row.request_payload,
         response_payload=row.response_payload,
         attempts=attempts,

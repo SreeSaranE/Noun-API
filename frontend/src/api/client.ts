@@ -10,8 +10,6 @@ export function getBackendUrl(): string {
   return localStorage.getItem(BACKEND_URL_STORAGE_KEY)?.replace(/\/$/, "") || DEFAULT_BACKEND_URL;
 }
 
-export let API_BASE_URL = getBackendUrl();
-
 export function setBackendUrl(url: string | null): void {
   const cleaned = url?.trim().replace(/\/$/, "") || "";
   if (cleaned) {
@@ -19,7 +17,6 @@ export function setBackendUrl(url: string | null): void {
   } else {
     localStorage.removeItem(BACKEND_URL_STORAGE_KEY);
   }
-  API_BASE_URL = getBackendUrl();
 }
 
 export async function checkBackendAvailable(url?: string, timeoutMs = 8000): Promise<boolean> {

@@ -90,10 +90,14 @@ class NvidiaNimAdapter(BaseProviderAdapter):
         api_key: str,
         model: str,
         payload: dict[str, Any],
+        timeout: float | None = None,
     ) -> ChatCompletionResult:
         url = f"{base_url.rstrip('/')}/chat/completions"
         forward_payload = {**payload, "model": model, "stream": False}
-        resp = await client.post(url, headers=self._headers(api_key), json=forward_payload)
+        req_timeout = timeout if timeout is not None else httpx.USE_CLIENT_DEFAULT
+        resp = await client.post(
+            url, headers=self._headers(api_key), json=forward_payload, timeout=req_timeout
+        )
 
         if resp.status_code >= 400:
             raise self.classify_error(resp.status_code, resp.text, resp.headers)
@@ -114,13 +118,15 @@ class NvidiaNimAdapter(BaseProviderAdapter):
         api_key: str,
         model: str,
         payload: dict[str, Any],
+        timeout: float | None = None,
     ) -> AsyncIterator[StreamChunk]:
         url = f"{base_url.rstrip('/')}/chat/completions"
         forward_payload = {**payload, "model": model, "stream": True}
         forward_payload.setdefault("stream_options", {"include_usage": True})
+        req_timeout = timeout if timeout is not None else httpx.USE_CLIENT_DEFAULT
 
         async with client.stream(
-            "POST", url, headers=self._headers(api_key), json=forward_payload
+            "POST", url, headers=self._headers(api_key), json=forward_payload, timeout=req_timeout
         ) as resp:
             if resp.status_code >= 400:
                 body_bytes = await resp.aread()
