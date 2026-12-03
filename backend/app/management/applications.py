@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import UTC, datetime
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, Field
@@ -23,7 +23,7 @@ class ApplicationCreateRequest(BaseModel):
     rpd_limit: int | None = Field(default=None, ge=1)
     tpd_limit: int | None = Field(default=None, ge=1)
     max_concurrent: int | None = Field(default=None, ge=1)
-    initial_key_label: str = Field(default="Default Key", min_length=1, max_length=120)
+    initial_key_label: str | None = Field(default=None, max_length=120)
 
 
 class ApplicationUpdateRequest(BaseModel):
@@ -71,7 +71,17 @@ class ApplicationCreateResponse(ApplicationResponse):
 
 
 class CreateAppKeyRequest(BaseModel):
-    label: str = Field(default="API Key", min_length=1, max_length=120)
+    label: str | None = Field(default=None, max_length=120)
+
+
+def _default_key_label(now: datetime | None = None) -> str:
+    ts = now or datetime.now(UTC)
+    return ts.strftime("%Y-%m-%d %H:%M:%S UTC")
+
+
+def _resolve_key_label(raw: str | None) -> str:
+    cleaned = (raw or "").strip()
+    return cleaned if cleaned else _default_key_label()
 
 
 class GeneratedAppKeyResponse(BaseModel):
@@ -215,7 +225,7 @@ async def create_application(
     raw_key, prefix = generate_client_api_key()
     app_key = ApplicationKey(
         application_id=app.id,
-        label=body.initial_key_label,
+        label=_resolve_key_label(body.initial_key_label),
         key_prefix=prefix,
         key_hash=hash_client_api_key(raw_key),
         is_active=True,
@@ -306,7 +316,7 @@ async def create_application_key(
     raw_key, prefix = generate_client_api_key()
     app_key = ApplicationKey(
         application_id=app.id,
-        label=body.label,
+        label=_resolve_key_label(body.label),
         key_prefix=prefix,
         key_hash=hash_client_api_key(raw_key),
         is_active=True,

@@ -25,7 +25,7 @@ import { SectionError, SkeletonListCard } from "../components/ui/Skeleton";
 import { StatusDot } from "../components/ui/StatusDot";
 import { Switch } from "../components/ui/Switch";
 import { useToast } from "../context/ToastContext";
-import { formatAdapter, formatCompact } from "../utils/format";
+import { formatAdapter, formatCompact, formatKeyTimestamp } from "../utils/format";
 import { getErrorMessage, parseOptionalPositiveInt } from "../utils/validation";
 
 interface DetailLocationState {
@@ -175,7 +175,7 @@ export function ApplicationDetailPage() {
     try {
       const res = await apiRequest<{ key: AppKeyInfo; generated_api_key: string }>(
         `/api/admin/applications/${app.id}/keys`,
-        { method: "POST", body: JSON.stringify({ label: "New Key" }) }
+        { method: "POST", body: JSON.stringify({ label: formatKeyTimestamp() }) }
       );
       invalidateApiCache("/api/admin/applications");
       setNewKey(res.generated_api_key);

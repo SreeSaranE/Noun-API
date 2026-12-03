@@ -3,6 +3,7 @@ import test from "node:test";
 import {
   formatAdapter,
   formatCompact,
+  formatKeyTimestamp,
   formatPayloadForDisplay,
   formatStrategy,
   summarizeAppLimits,
@@ -55,4 +56,9 @@ test("summarizeAppLimits joins active limits or returns Unlimited", () => {
     }),
     "60 RPM · 10.0K RPD · 1.5M TPD · 5 conc"
   );
+});
+
+test("formatKeyTimestamp formats local date and time as YYYY-MM-DD HH:mm:ss", () => {
+  const sample = new Date(2026, 11, 3, 9, 5, 7);
+  assert.equal(formatKeyTimestamp(sample), "2026-12-03 09:05:07");
 });

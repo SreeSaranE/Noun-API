@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Link } from "react-router-dom";
-import { ArrowDown, ArrowUp, ArrowUpRight, RefreshCw } from "lucide-react";
+import { ArrowDown, ArrowUp, RefreshCw } from "lucide-react";
 import { Bar, BarChart, CartesianGrid, XAxis, YAxis } from "recharts";
 import { cachedApiRequest } from "../api/cache";
 import { ApiError } from "../api/client";
@@ -15,6 +14,7 @@ import type {
 import { StatusBadge } from "../components/StatusBadge";
 import { BentoTile } from "../components/ui/BentoTile";
 import { BlockLabel } from "../components/ui/BlockLabel";
+import { Button } from "../components/ui/Button";
 import { Card } from "../components/ui/Card";
 import {
   ChartConfig,
@@ -25,6 +25,7 @@ import {
   ChartTooltipContent,
 } from "../components/ui/Chart";
 import { EmptyState } from "../components/ui/EmptyState";
+import { Select } from "../components/ui/Input";
 import { KvCard } from "../components/ui/KvCard";
 import { QuotaBar } from "../components/ui/QuotaBar";
 import { SegmentedControl } from "../components/ui/SegmentedControl";
@@ -37,6 +38,11 @@ import { StatusDot } from "../components/ui/StatusDot";
 import { useAuth } from "../context/AuthContext";
 import { useToast } from "../context/ToastContext";
 import { formatCompact, summarizeAppLimits } from "../utils/format";
+import {
+  buildRollingTimeSeries,
+  getXAxisInterval,
+  type TimeRangeWindow,
+} from "../utils/timeseries";
 import { getErrorMessage } from "../utils/validation";
 
 const REQUESTS_CHART_CONFIG = {
@@ -48,8 +54,9 @@ const TOKENS_CHART_CONFIG = {
   tokens: { label: "Tokens", color: "var(--chart-1)" },
 } satisfies ChartConfig;
 
-type WindowOption = "1" | "7" | "30";
+type WindowOption = TimeRangeWindow;
 type BreakdownTab = "model" | "provider" | "app" | "key";
+const AUTO_REFRESH_MS = 60_000;
 
 function getGreeting(email?: string): string {
   const hour = new Date().getHours();
@@ -67,6 +74,9 @@ export function OverviewPage() {
   const { pushToast } = useToast();
   const [tab, setTab] = useState<"usage" | "rate_limits">("usage");
   const [days, setDays] = useState<WindowOption>("7");
+  const [appFilter, setAppFilter] = useState("");
+  const [providerFilter, setProviderFilter] = useState("");
+  const [statusFilter, setStatusFilter] = useState("");
   const [chartMetric, setChartMetric] = useState<"requests" | "tokens">(
     "requests"
   );
@@ -83,6 +93,7 @@ export function OverviewPage() {
   const [refreshing, setRefreshing] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [usageError, setUsageError] = useState<string | null>(null);
+  const [windowNow, setWindowNow] = useState<Date>(() => new Date());
   const usageAbortRef = useRef<AbortController | null>(null);
   const usageReqIdRef = useRef(0);
 
@@ -122,29 +133,44 @@ export function OverviewPage() {
   }, [loadStatic]);
 
   const loadUsage = useCallback(
-    async (windowDays: WindowOption, force = false) => {
+    async (
+      windowDays: WindowOption,
+      filters: { appId: string; providerId: string; status: string },
+      force = false,
+      silent = false
+    ) => {
       usageAbortRef.current?.abort();
       const controller = new AbortController();
       usageAbortRef.current = controller;
       const reqId = ++usageReqIdRef.current;
 
-      setLoadingUsage(true);
-      setUsageError(null);
+      if (!silent) {
+        setLoadingUsage(true);
+        setUsageError(null);
+      }
       try {
+        const params = new URLSearchParams({ days: windowDays });
+        if (filters.appId) params.set("application_id", filters.appId);
+        if (filters.providerId) params.set("provider_id", filters.providerId);
+        if (filters.status) params.set("status", filters.status);
+
         const res = await cachedApiRequest<UsageResponse>(
-          `/api/admin/analytics/usage?days=${windowDays}`,
+          `/api/admin/analytics/usage?${params.toString()}`,
           { force, requestOptions: { signal: controller.signal } }
         );
         if (reqId !== usageReqIdRef.current) return;
         setUsage(res);
+        setWindowNow(new Date());
       } catch (err) {
         if (err instanceof ApiError && err.isAborted) return;
         if (reqId !== usageReqIdRef.current) return;
-        const message = getErrorMessage(err, "Failed to load usage");
-        setUsageError(message);
-        pushToast(message, "error");
+        if (!silent) {
+          const message = getErrorMessage(err, "Failed to load usage");
+          setUsageError(message);
+          pushToast(message, "error");
+        }
       } finally {
-        if (reqId === usageReqIdRef.current) {
+        if (reqId === usageReqIdRef.current && !silent) {
           setLoadingUsage(false);
         }
       }
@@ -153,15 +179,50 @@ export function OverviewPage() {
   );
 
   useEffect(() => {
-    loadUsage(days);
+    loadUsage(
+      days,
+      { appId: appFilter, providerId: providerFilter, status: statusFilter }
+    );
     return () => {
       usageAbortRef.current?.abort();
     };
-  }, [days, loadUsage]);
+  }, [appFilter, days, loadUsage, providerFilter, statusFilter]);
+
+  useEffect(() => {
+    if (tab !== "usage") return;
+    const refreshRollingWindow = () => {
+      if (document.hidden) return;
+      setWindowNow(new Date());
+      void loadUsage(
+        days,
+        { appId: appFilter, providerId: providerFilter, status: statusFilter },
+        true,
+        true
+      );
+    };
+    const timer = window.setInterval(refreshRollingWindow, AUTO_REFRESH_MS);
+    const handleVisibility = () => {
+      if (!document.hidden) refreshRollingWindow();
+    };
+    document.addEventListener("visibilitychange", handleVisibility);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", handleVisibility);
+    };
+  }, [appFilter, days, loadUsage, providerFilter, statusFilter, tab]);
 
   const handleManualRefresh = useCallback(async () => {
-    await Promise.all([loadStatic(true), loadUsage(days, true)]);
-  }, [days, loadStatic, loadUsage]);
+    await Promise.all([
+      loadStatic(true),
+      loadUsage(
+        days,
+        { appId: appFilter, providerId: providerFilter, status: statusFilter },
+        true
+      ),
+    ]);
+  }, [appFilter, days, loadStatic, loadUsage, providerFilter, statusFilter]);
+
+  const hasActiveFilters = Boolean(appFilter || providerFilter || statusFilter);
 
   const gatewayStatus = useMemo<{
     label: string;
@@ -180,7 +241,30 @@ export function OverviewPage() {
     return { label: "Gateway", tone: "success" };
   }, [loadError, providers, stats]);
 
-  const series = usage?.timeseries || [];
+  const series = useMemo(
+    () => buildRollingTimeSeries(usage?.timeseries || [], days, windowNow),
+    [days, usage, windowNow]
+  );
+
+  const hasTrafficInWindow = useMemo(
+    () =>
+      series.some(
+        (pt) => pt.requests > 0 || pt.errors > 0 || pt.tokens > 0
+      ),
+    [series]
+  );
+
+  const bucketLabels = useMemo(() => {
+    const tickMap = new Map<string, string>();
+    const tooltipMap = new Map<string, string>();
+    for (const pt of series) {
+      tickMap.set(pt.bucket, pt.label);
+      tooltipMap.set(pt.bucket, pt.tooltipLabel);
+    }
+    return { tickMap, tooltipMap };
+  }, [series]);
+
+  const xAxisInterval = getXAxisInterval(days);
   const provMap = useMemo(
     () => new Map(providers.map((p) => [p.id, p.name])),
     [providers]
@@ -327,31 +411,87 @@ export function OverviewPage() {
             </div>
           )}
 
-          {/* Controls Row */}
-          <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
-            <SegmentedControl<"usage" | "rate_limits">
-              ariaLabel="Overview mode"
-              value={tab}
-              onChange={setTab}
-              options={[
-                { value: "usage", label: "Usage" },
-                { value: "rate_limits", label: "Rate Limits" },
-              ]}
-            />
-
+          {/* Controls & Filters Row */}
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
             {tab === "usage" && (
-              <SegmentedControl<WindowOption>
-                size="sm"
-                ariaLabel="Time window"
-                value={days}
-                onChange={setDays}
+              <div className="flex flex-wrap items-center gap-2">
+                <Select
+                  value={appFilter}
+                  onChange={(e) => setAppFilter(e.target.value)}
+                  className="w-auto min-w-[140px] max-w-[180px] [&_select]:h-9 [&_select]:pl-2.5 [&_select]:pr-8 [&_select]:text-[13px]"
+                  aria-label="Filter by application"
+                >
+                  <option value="">All Applications</option>
+                  {apps.map((a) => (
+                    <option key={a.id} value={a.id}>
+                      {a.name}
+                    </option>
+                  ))}
+                </Select>
+                <Select
+                  value={providerFilter}
+                  onChange={(e) => setProviderFilter(e.target.value)}
+                  className="w-auto min-w-[130px] max-w-[170px] [&_select]:h-9 [&_select]:pl-2.5 [&_select]:pr-8 [&_select]:text-[13px]"
+                  aria-label="Filter by provider"
+                >
+                  <option value="">All Providers</option>
+                  {providers.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.name}
+                    </option>
+                  ))}
+                </Select>
+                <Select
+                  value={statusFilter}
+                  onChange={(e) => setStatusFilter(e.target.value)}
+                  className="w-auto min-w-[120px] [&_select]:h-9 [&_select]:pl-2.5 [&_select]:pr-8 [&_select]:text-[13px]"
+                  aria-label="Filter by status"
+                >
+                  <option value="">All Statuses</option>
+                  <option value="success">Success</option>
+                  <option value="error">Error</option>
+                  <option value="rate_limited">Rate Limited</option>
+                </Select>
+                {hasActiveFilters && (
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => {
+                      setAppFilter("");
+                      setProviderFilter("");
+                      setStatusFilter("");
+                    }}
+                  >
+                    Clear
+                  </Button>
+                )}
+              </div>
+            )}
+
+            <div className="ml-auto flex shrink-0 items-center gap-2">
+              {tab === "usage" && (
+                <SegmentedControl<WindowOption>
+                  ariaLabel="Time window"
+                  value={days}
+                  onChange={setDays}
+                  options={[
+                    { value: "1", label: "24h" },
+                    { value: "7", label: "7d" },
+                    { value: "30", label: "30d" },
+                  ]}
+                />
+              )}
+
+              <SegmentedControl<"usage" | "rate_limits">
+                ariaLabel="Overview mode"
+                value={tab}
+                onChange={setTab}
                 options={[
-                  { value: "1", label: "24h" },
-                  { value: "7", label: "7d" },
-                  { value: "30", label: "30d" },
+                  { value: "usage", label: "Usage" },
+                  { value: "rate_limits", label: "Rate Limits" },
                 ]}
               />
-            )}
+            </div>
           </div>
 
           {tab === "usage" ? (
@@ -388,12 +528,30 @@ export function OverviewPage() {
                 ) : usageError ? (
                   <SectionError
                     message={usageError}
-                    onRetry={() => loadUsage(days, true)}
+                    onRetry={() =>
+                      loadUsage(
+                        days,
+                        {
+                          appId: appFilter,
+                          providerId: providerFilter,
+                          status: statusFilter,
+                        },
+                        true
+                      )
+                    }
                   />
-                ) : series.length === 0 ? (
+                ) : !hasTrafficInWindow ? (
                   <EmptyState
-                    title="No traffic recorded yet"
-                    description="Send requests through /v1/chat/completions to populate usage charts."
+                    title={
+                      hasActiveFilters
+                        ? "No usage data for this filter"
+                        : "No traffic recorded yet"
+                    }
+                    description={
+                      hasActiveFilters
+                        ? "Adjust or clear the filters above to view gateway traffic."
+                        : "Send requests through /v1/chat/completions to populate usage charts."
+                    }
                   />
                 ) : chartMetric === "requests" ? (
                   <ChartContainer
@@ -412,8 +570,10 @@ export function OverviewPage() {
                         tickLine={false}
                         axisLine={false}
                         tickMargin={8}
-                        minTickGap={24}
-                        interval="preserveStartEnd"
+                        interval={xAxisInterval}
+                        tickFormatter={(val: string) =>
+                          bucketLabels.tickMap.get(val) ?? val
+                        }
                       />
                       <YAxis
                         tickLine={false}
@@ -423,7 +583,14 @@ export function OverviewPage() {
                       />
                       <ChartTooltip
                         cursor={{ fill: "var(--card)", opacity: 0.5 }}
-                        content={<ChartTooltipContent indicator="dot" />}
+                        content={
+                          <ChartTooltipContent
+                            indicator="dot"
+                            labelFormatter={(val) =>
+                              bucketLabels.tooltipMap.get(val) ?? val
+                            }
+                          />
+                        }
                       />
                       <Bar
                         dataKey="requests"
@@ -455,8 +622,10 @@ export function OverviewPage() {
                         tickLine={false}
                         axisLine={false}
                         tickMargin={8}
-                        minTickGap={24}
-                        interval="preserveStartEnd"
+                        interval={xAxisInterval}
+                        tickFormatter={(val: string) =>
+                          bucketLabels.tickMap.get(val) ?? val
+                        }
                       />
                       <YAxis
                         tickLine={false}
@@ -466,7 +635,14 @@ export function OverviewPage() {
                       />
                       <ChartTooltip
                         cursor={{ fill: "var(--card)", opacity: 0.5 }}
-                        content={<ChartTooltipContent indicator="dot" />}
+                        content={
+                          <ChartTooltipContent
+                            indicator="dot"
+                            labelFormatter={(val) =>
+                              bucketLabels.tooltipMap.get(val) ?? val
+                            }
+                          />
+                        }
                       />
                       <Bar
                         dataKey="tokens"
@@ -481,18 +657,9 @@ export function OverviewPage() {
               {/* 4-Tab Breakdown Card */}
               <Card variant="surface" className="p-5">
                 <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-                  <div className="flex items-center gap-3">
-                    <h2 className="text-[15px] font-semibold tracking-[-0.01em] text-[var(--text)]">
-                      Breakdown
-                    </h2>
-                    <Link
-                      to="/analytics"
-                      className="inline-flex items-center gap-0.5 text-[12px] font-medium text-[var(--text-secondary)] transition hover:text-[var(--text)]"
-                    >
-                      Full analytics
-                      <ArrowUpRight className="h-3.5 w-3.5" />
-                    </Link>
-                  </div>
+                  <h2 className="text-[15px] font-semibold tracking-[-0.01em] text-[var(--text)]">
+                    Breakdown
+                  </h2>
 
                   <SegmentedControl<BreakdownTab>
                     size="sm"

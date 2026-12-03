@@ -73,7 +73,7 @@ export function LoginPage() {
 
   return (
     <div className="relative flex min-h-screen items-center justify-center bg-[var(--background)] px-5 py-10 text-[var(--text)]">
-      <div className="w-full max-w-[420px] space-y-6">
+      <div className="page-transition w-full max-w-[420px] space-y-6">
         <div className="flex flex-col items-center text-center">
           <img
             src="/logo-transparent.png"

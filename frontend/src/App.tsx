@@ -32,9 +32,6 @@ const ProviderDetailPage = lazy(() =>
 const ModelsPage = lazy(() =>
   import("./pages/ModelsPage").then((m) => ({ default: m.ModelsPage }))
 );
-const AnalyticsPage = lazy(() =>
-  import("./pages/AnalyticsPage").then((m) => ({ default: m.AnalyticsPage }))
-);
 const LogsPage = lazy(() =>
   import("./pages/LogsPage").then((m) => ({ default: m.LogsPage }))
 );
@@ -84,7 +81,6 @@ function AppRoutes() {
           <Route path="/providers" element={<ProvidersPage />} />
           <Route path="/providers/:id" element={<ProviderDetailPage />} />
           <Route path="/models" element={<ModelsPage />} />
-          <Route path="/analytics" element={<AnalyticsPage />} />
           <Route path="/logs" element={<LogsPage />} />
           <Route path="/logs/:id" element={<LogDetailPage />} />
           <Route path="/routing" element={<RoutingPage />} />

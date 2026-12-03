@@ -83,7 +83,9 @@ export function Layout() {
 
         <main className="mx-auto w-full max-w-6xl flex-1 px-5 pb-16 pt-2 md:px-8 md:pt-6 lg:px-10 lg:pt-8">
           <ErrorBoundary resetKey={location.pathname}>
-            <Outlet />
+            <div key={location.pathname} className="page-transition">
+              <Outlet />
+            </div>
           </ErrorBoundary>
         </main>
       </div>

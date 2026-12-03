@@ -29,7 +29,7 @@ import { useToast } from "../../../context/ToastContext";
 import { useTheme } from "../../../theme/ThemeContext";
 import { fonts, radius, spacing, type } from "../../../theme/tokens";
 import { confirmAction } from "../../../utils/confirm";
-import { formatCompact } from "../../../utils/format";
+import { formatCompact, formatKeyTimestamp } from "../../../utils/format";
 import { getErrorMessage, parseOptionalPositiveInt } from "../../../utils/validation";
 
 export default function AppDetailScreen() {
@@ -161,7 +161,7 @@ export default function AppDetailScreen() {
     try {
       const res = await apiRequest<{ generated_api_key: string }>(
         `/api/admin/applications/${app.id}/keys`,
-        { method: "POST", body: JSON.stringify({ label: "Mobile Key" }) }
+        { method: "POST", body: JSON.stringify({ label: formatKeyTimestamp() }) }
       );
       setNewKey(res.generated_api_key);
       pushToast("New application key generated", "success");

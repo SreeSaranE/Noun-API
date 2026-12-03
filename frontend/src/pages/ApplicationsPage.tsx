@@ -14,7 +14,7 @@ import { SegmentedControl } from "../components/ui/SegmentedControl";
 import { SectionError, SkeletonListCard } from "../components/ui/Skeleton";
 import { StatusDot } from "../components/ui/StatusDot";
 import { useToast } from "../context/ToastContext";
-import { formatCompact, summarizeAppLimits } from "../utils/format";
+import { formatCompact, formatKeyTimestamp, summarizeAppLimits } from "../utils/format";
 import { getErrorMessage, parseOptionalPositiveInt } from "../utils/validation";
 
 export function ApplicationsPage() {
@@ -85,6 +85,7 @@ export function ApplicationsPage() {
           name: name.trim(),
           description: description.trim() || null,
           rpm_limit: parsedRpm.value,
+          initial_key_label: formatKeyTimestamp(),
         }),
       });
       invalidateApiCache("/api/admin/applications");
