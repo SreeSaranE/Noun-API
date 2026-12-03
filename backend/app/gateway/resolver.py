@@ -121,7 +121,11 @@ async def resolve_route(
         await db.execute(
             select(Model, Provider)
             .join(Provider, Model.provider_id == Provider.id)
-            .where(Model.alias == model_requested)
+            .where(
+                Model.alias == model_requested,
+                Model.deleted_at.is_(None),
+                Provider.deleted_at.is_(None),
+            )
             .limit(1)
         )
     ).first()
@@ -138,7 +142,9 @@ async def resolve_route(
     # 2. Check provider_name/model_name format
     if provider is None and "/" in model_requested:
         provider_name, candidate_model = model_requested.split("/", 1)
-        p_res = await db.execute(select(Provider).where(Provider.name == provider_name))
+        p_res = await db.execute(
+            select(Provider).where(Provider.name == provider_name, Provider.deleted_at.is_(None))
+        )
         matched_provider = p_res.scalar_one_or_none()
         if matched_provider is not None:
             provider = matched_provider
@@ -148,6 +154,7 @@ async def resolve_route(
                 .where(
                     Model.provider_id == provider.id,
                     Model.upstream_name == upstream_model,
+                    Model.deleted_at.is_(None),
                 )
                 .order_by(Model.created_at.asc())
                 .limit(1)
@@ -165,7 +172,11 @@ async def resolve_route(
             await db.execute(
                 select(Model, Provider)
                 .join(Provider, Model.provider_id == Provider.id)
-                .where(Model.upstream_name == model_requested)
+                .where(
+                    Model.upstream_name == model_requested,
+                    Model.deleted_at.is_(None),
+                    Provider.deleted_at.is_(None),
+                )
                 .order_by(Model.is_enabled.desc(), Model.created_at.asc())
                 .limit(1)
             )
@@ -191,7 +202,9 @@ async def resolve_route(
             break
 
     if provider is None and policy is not None:
-        provider = await db.get(Provider, policy.primary_provider_id)
+        candidate_provider = await db.get(Provider, policy.primary_provider_id)
+        if candidate_provider is not None and candidate_provider.deleted_at is None:
+            provider = candidate_provider
 
     if provider is None:
         raise HTTPException(
@@ -222,7 +235,11 @@ async def resolve_route(
         if fb_ids:
             fb_rows = (
                 await db.execute(
-                    select(Provider).where(Provider.id.in_(fb_ids), Provider.is_enabled.is_(True))
+                    select(Provider).where(
+                        Provider.id.in_(fb_ids),
+                        Provider.is_enabled.is_(True),
+                        Provider.deleted_at.is_(None),
+                    )
                 )
             ).scalars().all()
             fb_by_id = {fb.id: fb for fb in fb_rows}
@@ -230,7 +247,11 @@ async def resolve_route(
             fb_models_rows = (
                 await db.execute(
                     select(Model)
-                    .where(Model.provider_id.in_(list(fb_by_id.keys())), Model.is_enabled.is_(True))
+                    .where(
+                        Model.provider_id.in_(list(fb_by_id.keys())),
+                        Model.is_enabled.is_(True),
+                        Model.deleted_at.is_(None),
+                    )
                     .order_by(Model.created_at.asc())
                 )
             ).scalars().all()

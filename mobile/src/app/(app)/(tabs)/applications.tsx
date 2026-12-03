@@ -26,7 +26,7 @@ import { useTopBarConfig } from "../../../context/TopBarContext";
 import { useToast } from "../../../context/ToastContext";
 import { useTheme } from "../../../theme/ThemeContext";
 import { fonts, radius, spacing, type } from "../../../theme/tokens";
-import { formatCompact } from "../../../utils/format";
+import { formatCompact, formatKeyTimestamp } from "../../../utils/format";
 import { getErrorMessage, parseOptionalPositiveInt } from "../../../utils/validation";
 
 function summarizeLimit(app: ApplicationItem): string {
@@ -118,6 +118,7 @@ export default function ApplicationsScreen() {
             name: name.trim(),
             description: description.trim() || null,
             rpm_limit: parsedRpm.value,
+            initial_key_label: formatKeyTimestamp(),
           }),
         }
       );

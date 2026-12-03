@@ -9,7 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 from app.core.label_maps import get_label_maps
 from app.core.security import get_current_admin
 from app.db.base import utc_now
-from app.db.models import Application, Provider, ProviderKey, RequestLog, User
+from app.db.models import Application, Model, Provider, ProviderKey, RequestLog, User
 from app.db.session import get_db
 
 router = APIRouter(prefix="/api/admin/analytics", tags=["admin-analytics"])
@@ -63,6 +63,9 @@ async def get_overview(
         func.coalesce(
             func.sum(case((RequestLog.status == "success", 1), else_=0)), 0
         ).label("succ_requests"),
+        func.coalesce(
+            func.sum(case((RequestLog.status == "rate_limited", 1), else_=0)), 0
+        ).label("rate_limits"),
         func.coalesce(func.sum(RequestLog.total_tokens), 0).label("total_tokens"),
         func.coalesce(func.sum(RequestLog.estimated_cost), 0.0).label("estimated_cost"),
         func.coalesce(func.avg(RequestLog.latency_ms), 0.0).label("avg_latency_ms"),
@@ -75,20 +78,18 @@ async def get_overview(
         req_agg.c.estimated_cost,
         req_agg.c.avg_latency_ms,
         select(func.count(Application.id))
-        .where(Application.is_active.is_(True))
+        .where(Application.is_active.is_(True), Application.deleted_at.is_(None))
         .scalar_subquery()
         .label("active_apps"),
         select(func.count(Provider.id))
-        .where(Provider.is_enabled.is_(True))
+        .where(Provider.is_enabled.is_(True), Provider.deleted_at.is_(None))
         .scalar_subquery()
         .label("active_providers"),
         select(func.count(ProviderKey.id))
-        .where(ProviderKey.status == "active")
+        .where(ProviderKey.status == "active", ProviderKey.deleted_at.is_(None))
         .scalar_subquery()
         .label("active_keys"),
-        select(func.coalesce(func.sum(ProviderKey.rate_limit_events), 0))
-        .scalar_subquery()
-        .label("rate_limits"),
+        req_agg.c.rate_limits,
     )
     row = (await db.execute(stmt)).one()
 
@@ -115,7 +116,15 @@ async def _query_breakdown(
     err_expr,
     fallback_id: str,
     label_lookup: dict[str, str] | None = None,
+    *,
+    only_known_ids: bool = False,
 ) -> list[BreakdownItem]:
+    query_filters = list(filters)
+    if only_known_ids:
+        if not label_lookup:
+            return []
+        query_filters.append(group_col.in_(list(label_lookup.keys())))
+
     stmt = (
         select(
             group_col.label("group_id"),
@@ -124,7 +133,7 @@ async def _query_breakdown(
             func.coalesce(func.sum(RequestLog.total_tokens), 0).label("tokens"),
             func.coalesce(func.sum(RequestLog.estimated_cost), 0.0).label("cost"),
         )
-        .where(*filters)
+        .where(*query_filters)
         .group_by(group_col)
         .order_by(func.count(RequestLog.id).desc())
     )
@@ -143,6 +152,109 @@ async def _query_breakdown(
     return sorted(items, key=lambda x: x.requests, reverse=True)
 
 
+async def _query_model_breakdown(
+    db: AsyncSession,
+    filters: list,
+    err_expr,
+    *,
+    include_deleted: bool = False,
+) -> list[BreakdownItem]:
+    models_stmt = select(Model)
+    if not include_deleted:
+        models_stmt = models_stmt.where(Model.deleted_at.is_(None))
+    all_models = (await db.execute(models_stmt.order_by(Model.created_at.asc()))).scalars().all()
+
+    active_models = [m for m in all_models if m.deleted_at is None]
+    active_by_id = {m.id: m for m in active_models}
+    active_by_alias = {m.alias: m for m in active_models if m.alias}
+    active_by_prov_upstream: dict[tuple[str, str], Model] = {}
+    active_by_upstream: dict[str, Model] = {}
+    for m in active_models:
+        active_by_prov_upstream.setdefault((m.provider_id, m.upstream_name), m)
+        active_by_upstream.setdefault(m.upstream_name, m)
+
+    all_labels_by_id = {m.id: (m.alias or m.upstream_name) for m in all_models}
+
+    stmt = (
+        select(
+            RequestLog.model_id,
+            RequestLog.provider_id,
+            RequestLog.model_requested,
+            RequestLog.model_resolved,
+            func.count(RequestLog.id).label("requests"),
+            func.coalesce(func.sum(err_expr), 0).label("errors"),
+            func.coalesce(func.sum(RequestLog.total_tokens), 0).label("tokens"),
+            func.coalesce(func.sum(RequestLog.estimated_cost), 0.0).label("cost"),
+        )
+        .where(*filters)
+        .group_by(
+            RequestLog.model_id,
+            RequestLog.provider_id,
+            RequestLog.model_requested,
+            RequestLog.model_resolved,
+        )
+    )
+    rows = (await db.execute(stmt)).all()
+
+    merged: dict[str, dict[str, object]] = {}
+    for row in rows:
+        matched: Model | None = None
+        if row.model_id and row.model_id in active_by_id:
+            matched = active_by_id[row.model_id]
+        elif row.model_requested and row.model_requested in active_by_alias:
+            matched = active_by_alias[row.model_requested]
+        else:
+            candidate = row.model_resolved or row.model_requested
+            if row.provider_id and candidate:
+                matched = active_by_prov_upstream.get((row.provider_id, candidate))
+            if matched is None and candidate:
+                matched = active_by_upstream.get(candidate)
+
+        if matched is not None:
+            group_key = matched.id
+            item_id = matched.alias or matched.upstream_name
+            label = item_id
+        elif include_deleted:
+            group_key = row.model_id or row.model_requested or "unknown"
+            label = (
+                all_labels_by_id.get(row.model_id)
+                if row.model_id
+                else None
+            ) or row.model_requested or "unknown"
+            item_id = label
+        else:
+            continue
+
+        acc = merged.get(group_key)
+        if acc is None:
+            merged[group_key] = {
+                "id": item_id,
+                "label": label,
+                "requests": int(row.requests or 0),
+                "errors": int(row.errors or 0),
+                "tokens": int(row.tokens or 0),
+                "cost": float(row.cost or 0.0),
+            }
+        else:
+            acc["requests"] = int(acc["requests"]) + int(row.requests or 0)
+            acc["errors"] = int(acc["errors"]) + int(row.errors or 0)
+            acc["tokens"] = int(acc["tokens"]) + int(row.tokens or 0)
+            acc["cost"] = float(acc["cost"]) + float(row.cost or 0.0)
+
+    items = [
+        BreakdownItem(
+            id=str(acc["id"]),
+            label=str(acc["label"]),
+            requests=int(acc["requests"]),
+            tokens=int(acc["tokens"]),
+            errors=int(acc["errors"]),
+            estimated_cost=round(float(acc["cost"]), 6),
+        )
+        for acc in merged.values()
+    ]
+    return sorted(items, key=lambda x: x.requests, reverse=True)
+
+
 @router.get("/usage", response_model=UsageAnalyticsResponse)
 async def get_usage_analytics(
     days: int = Query(default=7, ge=1, le=90),
@@ -151,6 +263,7 @@ async def get_usage_analytics(
     provider_key_id: str | None = None,
     model: str | None = None,
     status: str | None = None,
+    include_deleted: bool = Query(default=False),
     _: User = Depends(get_current_admin),
     db: AsyncSession = Depends(get_db),
 ) -> UsageAnalyticsResponse:
@@ -188,7 +301,8 @@ async def get_usage_analytics(
         .group_by(bucket_expr)
         .order_by(bucket_expr.asc())
     )
-    apps, providers, keys = await get_label_maps(db)
+    apps, providers, keys = await get_label_maps(db, include_deleted=include_deleted)
+    only_known = not include_deleted
 
     if dialect_name == "postgresql":
         async_bind = AsyncEngine(db.get_bind())
@@ -209,13 +323,27 @@ async def get_usage_analytics(
 
         async def _run_bd(col, default_id: str, lookup: dict[str, str] | None = None):
             async with AsyncSession(bind=async_bind, expire_on_commit=False) as s:
-                return await _query_breakdown(s, col, filters, err_expr, default_id, lookup)
+                return await _query_breakdown(
+                    s,
+                    col,
+                    filters,
+                    err_expr,
+                    default_id,
+                    lookup,
+                    only_known_ids=only_known,
+                )
+
+        async def _run_model_bd() -> list[BreakdownItem]:
+            async with AsyncSession(bind=async_bind, expire_on_commit=False) as s:
+                return await _query_model_breakdown(
+                    s, filters, err_expr, include_deleted=include_deleted
+                )
 
         timeseries, by_provider, by_application, by_model, by_key = await asyncio.gather(
             _run_ts(),
             _run_bd(RequestLog.provider_id, "unknown", providers),
             _run_bd(RequestLog.application_id, "unknown", apps),
-            _run_bd(RequestLog.model_requested, "unknown"),
+            _run_model_bd(),
             _run_bd(RequestLog.provider_key_id, "none", keys),
         )
         return UsageAnalyticsResponse(
@@ -241,15 +369,33 @@ async def get_usage_analytics(
     return UsageAnalyticsResponse(
         timeseries=timeseries,
         by_provider=await _query_breakdown(
-            db, RequestLog.provider_id, filters, err_expr, "unknown", providers
+            db,
+            RequestLog.provider_id,
+            filters,
+            err_expr,
+            "unknown",
+            providers,
+            only_known_ids=only_known,
         ),
         by_application=await _query_breakdown(
-            db, RequestLog.application_id, filters, err_expr, "unknown", apps
+            db,
+            RequestLog.application_id,
+            filters,
+            err_expr,
+            "unknown",
+            apps,
+            only_known_ids=only_known,
         ),
-        by_model=await _query_breakdown(
-            db, RequestLog.model_requested, filters, err_expr, "unknown"
+        by_model=await _query_model_breakdown(
+            db, filters, err_expr, include_deleted=include_deleted
         ),
         by_key=await _query_breakdown(
-            db, RequestLog.provider_key_id, filters, err_expr, "none", keys
+            db,
+            RequestLog.provider_key_id,
+            filters,
+            err_expr,
+            "none",
+            keys,
+            only_known_ids=only_known,
         ),
     )

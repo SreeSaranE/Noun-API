@@ -1,5 +1,5 @@
 import { FormEvent, useState } from "react";
-import { Moon, Sun } from "lucide-react";
+import { Eye, EyeOff } from "lucide-react";
 import {
   DEFAULT_BACKEND_URL,
   checkBackendAvailable,
@@ -10,15 +10,15 @@ import { Button } from "../components/ui/Button";
 import { Card } from "../components/ui/Card";
 import { FieldLabel, Input } from "../components/ui/Input";
 import { useAuth } from "../context/AuthContext";
-import { useTheme } from "../context/ThemeContext";
 import { useToast } from "../context/ToastContext";
+import { getErrorMessage, validateServerUrl } from "../utils/validation";
 
 export function LoginPage() {
   const { setupRequired, login, setup, refreshStatus } = useAuth();
-  const { dark, toggleTheme } = useTheme();
   const { pushToast } = useToast();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
   const [showBackendUrlInput, setShowBackendUrlInput] = useState(false);
   const [backendUrl, setBackendUrl] = useState(() => getBackendUrl());
   const [urlError, setUrlError] = useState("");
@@ -29,22 +29,24 @@ export function LoginPage() {
     setSubmitting(true);
     setUrlError("");
     try {
-      const targetUrl = (showBackendUrlInput ? backendUrl : getBackendUrl())
-        .trim()
-        .replace(/\/$/, "");
+      const rawUrl = showBackendUrlInput ? backendUrl : getBackendUrl();
+      const validated = validateServerUrl(rawUrl);
 
-      if (!/^https?:\/\/.+/i.test(targetUrl)) {
+      if (!validated.url) {
         setShowBackendUrlInput(true);
-        setUrlError("Enter a valid http:// or https:// backend URL.");
-        pushToast("Invalid backend URL", "error");
+        setUrlError(validated.error || "Enter a valid https:// backend URL.");
+        pushToast(validated.error || "Invalid backend URL", "error");
         return;
       }
 
+      const targetUrl = validated.url;
       const available = await checkBackendAvailable(targetUrl);
       if (!available) {
         setShowBackendUrlInput(true);
         setBackendUrl(targetUrl);
-        setUrlError("Backend server is unavailable. Please update the URL and try again.");
+        setUrlError(
+          "Backend server is unavailable. Please update the URL and try again."
+        );
         pushToast("Backend URL is unavailable. Please update it.", "error");
         return;
       }
@@ -62,90 +64,125 @@ export function LoginPage() {
         await login(email, password);
         pushToast("Signed in", "success");
       }
-    } catch (err: any) {
-      pushToast(err.message || "Authentication failed", "error");
+    } catch (err) {
+      pushToast(getErrorMessage(err, "Authentication failed"), "error");
     } finally {
       setSubmitting(false);
     }
   }
 
   return (
-    <div className="relative flex min-h-screen items-center justify-center bg-[var(--grouped)] p-4 text-[var(--text)]">
-      <button
-        type="button"
-        onClick={toggleTheme}
-        className="absolute right-4 top-4 inline-flex items-center gap-1.5 rounded-lg border border-[var(--separator)] bg-[var(--card)] px-3 py-1.5 text-[13px] font-medium text-[var(--text-secondary)] hover:bg-[var(--surface)] hover:text-[var(--text)] transition"
-      >
-        {dark ? <Sun className="h-3.5 w-3.5" /> : <Moon className="h-3.5 w-3.5" />}
-        {dark ? "Light" : "Dark"}
-      </button>
-
-      <Card className="w-full max-w-md p-8">
-        <div className="flex items-center gap-3">
+    <div className="relative flex min-h-screen items-center justify-center bg-[var(--background)] px-5 py-10 text-[var(--text)]">
+      <div className="page-transition w-full max-w-[420px] space-y-6">
+        <div className="flex flex-col items-center text-center">
           <img
-            src="/logo.png"
+            src="/logo-transparent.png"
             alt="Noun API"
-            className="h-10 w-10 rounded-xl object-cover"
+            className="h-[52px] w-[52px] object-contain"
           />
-          <h1 className="text-[28px] font-bold tracking-[-0.5px] text-[var(--text)]">
+          <h1 className="mt-3 text-[30px] leading-[36px] font-semibold tracking-[-0.025em] text-[var(--text)]">
             Noun API
           </h1>
+          <p className="mt-1 text-[15px] text-[var(--text-secondary)]">
+            {setupRequired
+              ? "Create your administrator account"
+              : "Sign in to your gateway"}
+          </p>
         </div>
-        <p className="mt-1 text-[14px] text-[var(--text-secondary)]">
-          {setupRequired
-            ? "Create the initial administrator account."
-            : "Sign in to manage providers, keys, and applications."}
-        </p>
 
-        <form onSubmit={handleSubmit} className="mt-6 space-y-4">
-          <div>
-            <FieldLabel className="mb-1.5">Email</FieldLabel>
-            <Input
-              type="email"
-              required
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              placeholder="admin@example.com"
-            />
-          </div>
-          <div>
-            <FieldLabel className="mb-1.5">Password</FieldLabel>
-            <Input
-              type="password"
-              required
-              minLength={8}
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              placeholder="••••••••"
-            />
-          </div>
-          {showBackendUrlInput && (
+        <Card variant="surface" className="p-6">
+          <form onSubmit={handleSubmit} className="space-y-4">
+            {showBackendUrlInput && (
+              <div>
+                <FieldLabel htmlFor="login-server-url" className="mb-1.5">
+                  Server URL
+                </FieldLabel>
+                <Input
+                  id="login-server-url"
+                  type="url"
+                  required
+                  value={backendUrl}
+                  error={urlError}
+                  className="bg-[var(--card)]"
+                  onChange={(e) => {
+                    setBackendUrl(e.target.value);
+                    if (urlError) setUrlError("");
+                  }}
+                  placeholder={DEFAULT_BACKEND_URL}
+                />
+              </div>
+            )}
+
             <div>
-              <FieldLabel className="mb-1.5">Backend URL</FieldLabel>
+              <FieldLabel htmlFor="login-email" className="mb-1.5">
+                Email
+              </FieldLabel>
               <Input
-                type="url"
+                id="login-email"
+                type="email"
                 required
-                value={backendUrl}
-                onChange={(e) => {
-                  setBackendUrl(e.target.value);
-                  if (urlError) setUrlError("");
-                }}
-                placeholder={DEFAULT_BACKEND_URL}
+                autoComplete="email"
+                className="bg-[var(--card)]"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                placeholder="admin@example.com"
               />
-              {urlError && (
-                <p className="mt-1 text-[12px] text-rose-500">{urlError}</p>
-              )}
             </div>
-          )}
-          <Button type="submit" disabled={submitting} className="w-full">
-            {submitting
-              ? "Please wait..."
-              : setupRequired
-              ? "Create Admin Account"
-              : "Sign In"}
-          </Button>
-        </form>
-      </Card>
+
+            <div>
+              <FieldLabel htmlFor="login-password" className="mb-1.5">
+                Password
+              </FieldLabel>
+              <Input
+                id="login-password"
+                type={showPassword ? "text" : "password"}
+                required
+                minLength={8}
+                autoComplete={setupRequired ? "new-password" : "current-password"}
+                className="bg-[var(--card)]"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                placeholder="••••••••"
+                rightSlot={
+                  <button
+                    type="button"
+                    onClick={() => setShowPassword((prev) => !prev)}
+                    aria-label={showPassword ? "Hide password" : "Show password"}
+                    className="rounded p-1 text-[var(--text-secondary)] hover:text-[var(--text)] cursor-pointer"
+                  >
+                    {showPassword ? (
+                      <EyeOff className="h-4 w-4" />
+                    ) : (
+                      <Eye className="h-4 w-4" />
+                    )}
+                  </button>
+                }
+              />
+            </div>
+
+            <Button type="submit" loading={submitting} className="w-full">
+              {submitting
+                ? "Please wait..."
+                : setupRequired
+                ? "Create Admin Account"
+                : "Sign In"}
+            </Button>
+
+            <div className="pt-1 text-center">
+              <button
+                type="button"
+                onClick={() => {
+                  setShowBackendUrlInput((prev) => !prev);
+                  setUrlError("");
+                }}
+                className="text-[13px] font-medium text-[var(--text-secondary)] transition hover:text-[var(--text)] cursor-pointer"
+              >
+                {showBackendUrlInput ? "Hide server URL" : "Change server"}
+              </button>
+            </div>
+          </form>
+        </Card>
+      </div>
     </div>
   );
 }

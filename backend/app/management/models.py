@@ -6,6 +6,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.security import get_current_admin
+from app.db.base import utc_now
 from app.db.models import Model, Provider, User
 from app.db.session import get_db
 
@@ -71,7 +72,11 @@ async def list_models(
     _: User = Depends(get_current_admin),
     db: AsyncSession = Depends(get_db),
 ) -> list[ModelResponse]:
-    stmt = select(Model).order_by(Model.created_at.desc())
+    stmt = (
+        select(Model)
+        .where(Model.deleted_at.is_(None))
+        .order_by(Model.created_at.desc())
+    )
     if provider_id is not None:
         stmt = stmt.where(Model.provider_id == provider_id)
     res = await db.execute(stmt)
@@ -85,11 +90,13 @@ async def create_model(
     db: AsyncSession = Depends(get_db),
 ) -> ModelResponse:
     provider = await db.get(Provider, body.provider_id)
-    if provider is None:
+    if provider is None or provider.deleted_at is not None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Provider not found")
 
     if body.alias:
-        existing_alias = await db.execute(select(Model).where(Model.alias == body.alias))
+        existing_alias = await db.execute(
+            select(Model).where(Model.alias == body.alias, Model.deleted_at.is_(None))
+        )
         if existing_alias.scalar_one_or_none() is not None:
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
@@ -121,7 +128,7 @@ async def update_model(
     db: AsyncSession = Depends(get_db),
 ) -> ModelResponse:
     model = await db.get(Model, model_id)
-    if model is None:
+    if model is None or model.deleted_at is not None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Model not found")
 
     if body.upstream_name is not None:
@@ -130,7 +137,11 @@ async def update_model(
         new_alias = body.alias or None
         if new_alias:
             existing_alias = await db.execute(
-                select(Model).where(Model.alias == new_alias, Model.id != model_id)
+                select(Model).where(
+                    Model.alias == new_alias,
+                    Model.id != model_id,
+                    Model.deleted_at.is_(None),
+                )
             )
             if existing_alias.scalar_one_or_none() is not None:
                 raise HTTPException(
@@ -163,7 +174,8 @@ async def delete_model(
     db: AsyncSession = Depends(get_db),
 ) -> None:
     model = await db.get(Model, model_id)
-    if model is None:
+    if model is None or model.deleted_at is not None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Model not found")
-    await db.delete(model)
+    model.deleted_at = utc_now()
+    model.is_enabled = False
     await db.commit()

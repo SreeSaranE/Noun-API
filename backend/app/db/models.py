@@ -10,6 +10,7 @@ from sqlalchemy import (
     Integer,
     String,
     Text,
+    text,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -33,9 +34,18 @@ class User(Base):
 
 class Provider(Base):
     __tablename__ = "providers"
+    __table_args__ = (
+        Index(
+            "uq_providers_name_active",
+            "name",
+            unique=True,
+            sqlite_where=text("deleted_at IS NULL"),
+            postgresql_where=text("deleted_at IS NULL"),
+        ),
+    )
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid_str)
-    name: Mapped[str] = mapped_column(String(100), unique=True, index=True, nullable=False)
+    name: Mapped[str] = mapped_column(String(100), index=True, nullable=False)
     adapter_type: Mapped[str] = mapped_column(String(32), nullable=False)  # gemini | nvidia_nim
     base_url: Mapped[str] = mapped_column(String(512), nullable=False)
     key_selection_strategy: Mapped[str] = mapped_column(
@@ -45,6 +55,7 @@ class Provider(Base):
     health_status: Mapped[str] = mapped_column(String(32), default="healthy", nullable=False)
     consecutive_failures: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     circuit_open_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True, index=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, nullable=False)
 
     keys: Mapped[list["ProviderKey"]] = relationship(
@@ -78,6 +89,7 @@ class ProviderKey(Base):
     last_success_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     last_failure_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     notes: Mapped[str | None] = mapped_column(Text, nullable=True)
+    deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True, index=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, nullable=False)
 
     provider: Mapped["Provider"] = relationship(back_populates="keys")
@@ -85,9 +97,18 @@ class ProviderKey(Base):
 
 class Application(Base):
     __tablename__ = "applications"
+    __table_args__ = (
+        Index(
+            "uq_applications_name_active",
+            "name",
+            unique=True,
+            sqlite_where=text("deleted_at IS NULL"),
+            postgresql_where=text("deleted_at IS NULL"),
+        ),
+    )
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid_str)
-    name: Mapped[str] = mapped_column(String(120), unique=True, nullable=False)
+    name: Mapped[str] = mapped_column(String(120), nullable=False)
     description: Mapped[str | None] = mapped_column(Text, nullable=True)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     allowed_providers: Mapped[list[str] | None] = mapped_column(JSONType, nullable=True)
@@ -97,6 +118,7 @@ class Application(Base):
     tpd_limit: Mapped[int | None] = mapped_column(Integer, nullable=True)
     max_concurrent: Mapped[int | None] = mapped_column(Integer, nullable=True)
     last_request_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True, index=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, nullable=False)
 
     keys: Mapped[list["ApplicationKey"]] = relationship(
@@ -124,19 +146,29 @@ class ApplicationKey(Base):
 
 class Model(Base):
     __tablename__ = "models"
+    __table_args__ = (
+        Index(
+            "uq_models_alias_active",
+            "alias",
+            unique=True,
+            sqlite_where=text("deleted_at IS NULL AND alias IS NOT NULL"),
+            postgresql_where=text("deleted_at IS NULL AND alias IS NOT NULL"),
+        ),
+    )
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid_str)
     provider_id: Mapped[str] = mapped_column(
         String(36), ForeignKey("providers.id", ondelete="CASCADE"), nullable=False, index=True
     )
     upstream_name: Mapped[str] = mapped_column(String(160), index=True, nullable=False)
-    alias: Mapped[str | None] = mapped_column(String(160), unique=True, index=True, nullable=True)
+    alias: Mapped[str | None] = mapped_column(String(160), index=True, nullable=True)
     is_enabled: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     context_limit: Mapped[int | None] = mapped_column(Integer, nullable=True)
     supports_streaming: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     supports_multimodal: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     input_cost_per_1m: Mapped[float | None] = mapped_column(Float, nullable=True)
     output_cost_per_1m: Mapped[float | None] = mapped_column(Float, nullable=True)
+    deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True, index=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, nullable=False)
 
     provider: Mapped["Provider"] = relationship(back_populates="models")
@@ -177,6 +209,9 @@ class RequestLog(Base):
     )
     provider_key_id: Mapped[str | None] = mapped_column(
         String(36), ForeignKey("provider_keys.id", ondelete="SET NULL"), nullable=True
+    )
+    model_id: Mapped[str | None] = mapped_column(
+        String(36), ForeignKey("models.id", ondelete="SET NULL"), nullable=True, index=True
     )
     model_requested: Mapped[str] = mapped_column(String(160), nullable=False)
     model_resolved: Mapped[str | None] = mapped_column(String(160), nullable=True)

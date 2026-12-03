@@ -1,80 +1,23 @@
-import { useEffect, useRef, useState } from "react";
-import { Check, Copy } from "lucide-react";
+import { useState } from "react";
 import { getBackendUrl } from "../api/client";
-import { Button } from "../components/ui/Button";
+import { ActionPill } from "../components/ui/ActionPill";
+import { BlockLabel } from "../components/ui/BlockLabel";
 import { Card } from "../components/ui/Card";
 import { PageHeader } from "../components/ui/PageHeader";
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "../components/ui/Table";
+import { SegmentedControl } from "../components/ui/SegmentedControl";
 import { useToast } from "../context/ToastContext";
+import { useCopyToClipboard } from "../hooks/useCopyToClipboard";
 
-function CodeBlock({ title, code }: { title: string; code: string }) {
-  const { pushToast } = useToast();
-  const [copied, setCopied] = useState(false);
-  const timerRef = useRef<number | null>(null);
-
-  useEffect(() => {
-    return () => {
-      if (timerRef.current !== null) window.clearTimeout(timerRef.current);
-    };
-  }, []);
-
-  async function handleCopy() {
-    try {
-      await navigator.clipboard.writeText(code);
-      setCopied(true);
-      pushToast("Copied to clipboard", "success");
-      if (timerRef.current !== null) window.clearTimeout(timerRef.current);
-      timerRef.current = window.setTimeout(() => setCopied(false), 1800);
-    } catch {
-      pushToast("Failed to copy", "error");
-    }
-  }
-
-  return (
-    <Card className="p-5">
-      <div className="mb-3 flex items-center justify-between gap-3">
-        <h2 className="text-[16px] font-semibold text-[var(--text)]">{title}</h2>
-        <Button variant="secondary" size="sm" onClick={handleCopy}>
-          {copied ? (
-            <>
-              <Check className="h-3.5 w-3.5 text-emerald-500" /> Copied
-            </>
-          ) : (
-            <>
-              <Copy className="h-3.5 w-3.5" /> Copy
-            </>
-          )}
-        </Button>
-      </div>
-      <pre className="overflow-x-auto rounded-xl border border-[var(--separator)] bg-[var(--surface)] p-4 font-mono text-[13px] leading-6 text-[var(--text)]">
-        <code>{code}</code>
-      </pre>
-    </Card>
-  );
-}
+type SnippetTab = "python" | "curl" | "js" | "models";
 
 export function DocsPage() {
+  const { pushToast } = useToast();
   const baseUrl = getBackendUrl();
-  const curlChat = `curl -X POST "${baseUrl}/v1/chat/completions" \\
-  -H "Authorization: Bearer am_YOUR_APPLICATION_KEY" \\
-  -H "Content-Type: application/json" \\
-  -d '{
-    "model": "fast-model",
-    "messages": [{"role": "user", "content": "Hello!"}],
-    "stream": false
-  }'`;
+  const [snippetTab, setSnippetTab] = useState<SnippetTab>("python");
+  const { copiedKey: copiedTarget, copy } = useCopyToClipboard<"url" | "code">();
 
-  const curlModels = `curl "${baseUrl}/v1/models" \\
-  -H "Authorization: Bearer am_YOUR_APPLICATION_KEY"`;
-
-  const pythonExample = `from openai import OpenAI
+  const snippets: Record<SnippetTab, string> = {
+    python: `from openai import OpenAI
 
 client = OpenAI(
     base_url="${baseUrl}/v1",
@@ -87,9 +30,16 @@ resp = client.chat.completions.create(
     stream=True,
 )
 for chunk in resp:
-    print(chunk.choices[0].delta.content or "", end="", flush=True)`;
-
-  const jsExample = `import OpenAI from "openai";
+    print(chunk.choices[0].delta.content or "", end="", flush=True)`,
+    curl: `curl -X POST "${baseUrl}/v1/chat/completions" \\
+  -H "Authorization: Bearer am_YOUR_APPLICATION_KEY" \\
+  -H "Content-Type: application/json" \\
+  -d '{
+    "model": "fast-model",
+    "messages": [{"role": "user", "content": "Hello!"}],
+    "stream": false
+  }'`,
+    js: `import OpenAI from "openai";
 
 const client = new OpenAI({
   baseURL: "${baseUrl}/v1",
@@ -102,114 +52,205 @@ const resp = await client.chat.completions.create({
   stream: false,
 });
 
-console.log(resp.choices[0]?.message?.content);`;
+console.log(resp.choices[0]?.message?.content);`,
+    models: `curl "${baseUrl}/v1/models" \\
+  -H "Authorization: Bearer am_YOUR_APPLICATION_KEY"`,
+  };
+
+  async function handleCopy(text: string, target: "url" | "code") {
+    const ok = await copy(text, target);
+    if (ok) {
+      pushToast("Copied to clipboard", "success");
+    } else {
+      pushToast("Failed to copy", "error");
+    }
+  }
 
   return (
-    <div className="max-w-4xl space-y-6">
+    <div className="max-w-3xl space-y-6">
       <PageHeader
-        title="API Documentation"
-        subtitle="OpenAI-compatible gateway reference, model resolution, and client SDK examples."
+        title="API Docs"
+        subtitle="OpenAI-compatible gateway quickstart and reference"
       />
 
-      <Card className="divide-y divide-[var(--separator)] text-[14px]">
-        <div className="flex flex-wrap items-center justify-between gap-2 p-4">
-          <span className="font-medium text-[var(--text)]">Base URL</span>
-          <code className="font-mono text-[13px] text-[var(--accent)]">
-            {baseUrl}/v1
-          </code>
+      <Card variant="bordered" className="space-y-3 p-4">
+        <div className="flex items-center justify-between gap-3">
+          <h2 className="text-[16px] font-semibold tracking-[-0.015em] text-[var(--text)]">
+            Base URL
+          </h2>
+          <button
+            type="button"
+            onClick={() => handleCopy(`${baseUrl}/v1`, "url")}
+            className="rounded-full bg-[var(--surface)] px-3 py-1 text-[12px] font-semibold text-[var(--text)] transition hover:opacity-80 cursor-pointer"
+          >
+            {copiedTarget === "url" ? "Copied" : "Copy"}
+          </button>
         </div>
-        <div className="flex flex-wrap items-center justify-between gap-2 p-4">
-          <span className="font-medium text-[var(--text)]">Authentication</span>
-          <code className="font-mono text-[13px] text-[var(--text-secondary)]">
+        <div className="select-all break-all rounded-xl bg-[var(--surface)] px-3.5 py-2.5 font-mono text-[13px] text-[var(--text)]">
+          {baseUrl}/v1
+        </div>
+        <div className="text-[12px] text-[var(--text-secondary)]">
+          Authenticate with{" "}
+          <code className="font-mono text-[var(--text)]">
             Authorization: Bearer am_YOUR_APPLICATION_KEY
           </code>
         </div>
-        <div className="flex flex-wrap items-center justify-between gap-2 p-4">
-          <span className="font-medium text-[var(--text)]">Endpoints</span>
-          <div className="flex flex-wrap gap-2 font-mono text-[12px] text-[var(--text-secondary)]">
-            <span className="rounded-md bg-[var(--surface)] px-2 py-1">
-              POST /v1/chat/completions
-            </span>
-            <span className="rounded-md bg-[var(--surface)] px-2 py-1">
-              GET /v1/models
+      </Card>
+
+      <div className="space-y-2.5">
+        <BlockLabel>Quickstart</BlockLabel>
+        <Card variant="surface" className="space-y-3 p-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <SegmentedControl<SnippetTab>
+              size="sm"
+              variant="inverted"
+              ariaLabel="Quickstart language"
+              value={snippetTab}
+              onChange={setSnippetTab}
+              options={[
+                { value: "python", label: "Python" },
+                { value: "curl", label: "cURL" },
+                { value: "js", label: "JS" },
+                { value: "models", label: "Models" },
+              ]}
+            />
+            <ActionPill onClick={() => handleCopy(snippets[snippetTab], "code")}>
+              {copiedTarget === "code" ? "Copied" : "Copy"}
+            </ActionPill>
+          </div>
+
+          <pre className="overflow-x-auto rounded-xl bg-[var(--card)] p-4 font-mono text-[12px] leading-[18px] text-[var(--text)]">
+            <code>{snippets[snippetTab]}</code>
+          </pre>
+        </Card>
+      </div>
+
+      <div className="space-y-2.5">
+        <BlockLabel>Endpoints</BlockLabel>
+        <Card
+          variant="surface"
+          className="divide-y divide-[var(--separator)] px-4"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-3 py-3.5">
+            <div className="flex items-center gap-2.5">
+              <span className="rounded-[6px] bg-[var(--card)] px-2 py-0.5 font-mono text-[11px] font-bold text-[var(--accent)]">
+                POST
+              </span>
+              <code className="font-mono text-[13px] font-semibold text-[var(--text)]">
+                /v1/chat/completions
+              </code>
+            </div>
+            <span className="text-[12px] text-[var(--text-secondary)]">
+              Streaming & non-streaming chat completions
             </span>
           </div>
-        </div>
-      </Card>
 
-      <Card className="p-5">
-        <h2 className="mb-2 text-[16px] font-semibold text-[var(--text)]">
-          Model Resolution Order
-        </h2>
-        <p className="mb-3 text-[13px] text-[var(--text-secondary)]">
-          Pass any of the following in the <code className="text-[var(--text)]">model</code>{" "}
-          field:
-        </p>
-        <ol className="list-inside list-decimal space-y-1.5 text-[13px] text-[var(--text-secondary)]">
-          <li>
-            <strong className="text-[var(--text)]">Model Alias</strong> — e.g.{" "}
-            <code className="text-[var(--accent)]">fast-model</code>
-          </li>
-          <li>
-            <strong className="text-[var(--text)]">Provider / Model</strong> — e.g.{" "}
-            <code className="text-[var(--accent)]">Google AI/gemini-2.5-flash</code>
-          </li>
-          <li>
-            <strong className="text-[var(--text)]">Upstream Model Name</strong> — e.g.{" "}
-            <code className="text-[var(--accent)]">gemini-2.5-flash</code>
-          </li>
-          <li>
-            <strong className="text-[var(--text)]">Routing Policy Pattern</strong> — wildcard{" "}
-            <code className="text-[var(--accent)]">fnmatch</code> rule (e.g.{" "}
-            <code>gemini-*</code>)
-          </li>
-        </ol>
-      </Card>
+          <div className="flex flex-wrap items-center justify-between gap-3 py-3.5">
+            <div className="flex items-center gap-2.5">
+              <span className="rounded-[6px] bg-[var(--card)] px-2 py-0.5 font-mono text-[11px] font-bold text-[var(--success)]">
+                GET
+              </span>
+              <code className="font-mono text-[13px] font-semibold text-[var(--text)]">
+                /v1/models
+              </code>
+            </div>
+            <span className="text-[12px] text-[var(--text-secondary)]">
+              List enabled gateway models & aliases
+            </span>
+          </div>
+        </Card>
+      </div>
 
-      <CodeBlock title="cURL — Chat Completions" code={curlChat} />
-      <CodeBlock title="cURL — List Available Models" code={curlModels} />
-      <CodeBlock title="OpenAI Python SDK (Streaming)" code={pythonExample} />
-      <CodeBlock title="OpenAI JavaScript / TypeScript SDK" code={jsExample} />
+      <div className="space-y-2.5">
+        <BlockLabel>Model Resolution Order</BlockLabel>
+        <Card variant="surface" className="p-4">
+          <ol className="list-inside list-decimal space-y-2 text-[13px] text-[var(--text-secondary)]">
+            <li>
+              <strong className="font-medium text-[var(--text)]">
+                Model Alias
+              </strong>{" "}
+              — e.g.{" "}
+              <code className="rounded-[6px] bg-[var(--card)] px-1.5 py-0.5 font-mono text-[12px] text-[var(--text)]">
+                fast-model
+              </code>
+            </li>
+            <li>
+              <strong className="font-medium text-[var(--text)]">
+                Provider / Model
+              </strong>{" "}
+              — e.g.{" "}
+              <code className="rounded-[6px] bg-[var(--card)] px-1.5 py-0.5 font-mono text-[12px] text-[var(--text)]">
+                Google AI/gemini-2.5-flash
+              </code>
+            </li>
+            <li>
+              <strong className="font-medium text-[var(--text)]">
+                Upstream Model Name
+              </strong>{" "}
+              — e.g.{" "}
+              <code className="rounded-[6px] bg-[var(--card)] px-1.5 py-0.5 font-mono text-[12px] text-[var(--text)]">
+                gemini-2.5-flash
+              </code>
+            </li>
+            <li>
+              <strong className="font-medium text-[var(--text)]">
+                Routing Policy Pattern
+              </strong>{" "}
+              — wildcard{" "}
+              <code className="rounded-[6px] bg-[var(--card)] px-1.5 py-0.5 font-mono text-[12px] text-[var(--text)]">
+                fnmatch
+              </code>{" "}
+              rule (e.g.{" "}
+              <code className="rounded-[6px] bg-[var(--card)] px-1.5 py-0.5 font-mono text-[12px] text-[var(--text)]">
+                gemini-*
+              </code>
+              )
+            </li>
+          </ol>
+        </Card>
+      </div>
 
-      <Card className="p-5">
-        <h2 className="mb-3 text-[16px] font-semibold text-[var(--text)]">
-          Gateway Status Codes
-        </h2>
-        <Table className="text-[13px]">
-          <TableHeader>
-            <TableRow className="hover:bg-transparent">
-              <TableHead className="pl-0">Code</TableHead>
-              <TableHead className="pr-0">Meaning</TableHead>
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            <TableRow>
-              <TableCell className="pl-0 font-mono text-[12px]">401</TableCell>
-              <TableCell className="pr-0 text-[var(--text-secondary)]">
-                Missing, invalid, or revoked <code>am_</code> application key.
-              </TableCell>
-            </TableRow>
-            <TableRow>
-              <TableCell className="pl-0 font-mono text-[12px]">403</TableCell>
-              <TableCell className="pr-0 text-[var(--text-secondary)]">
-                Application disabled or not permitted for the requested provider/model.
-              </TableCell>
-            </TableRow>
-            <TableRow>
-              <TableCell className="pl-0 font-mono text-[12px]">429</TableCell>
-              <TableCell className="pr-0 text-[var(--text-secondary)]">
-                Application RPM/RPD/TPD/concurrency limit exceeded, or all upstream keys rate-limited.
-              </TableCell>
-            </TableRow>
-            <TableRow>
-              <TableCell className="pl-0 font-mono text-[12px]">502 / 503 / 504</TableCell>
-              <TableCell className="pr-0 text-[var(--text-secondary)]">
-                Upstream provider unavailable, circuit breaker open, or request timed out.
-              </TableCell>
-            </TableRow>
-          </TableBody>
-        </Table>
-      </Card>
+      <div className="space-y-2.5">
+        <BlockLabel>Gateway Status Codes</BlockLabel>
+        <Card
+          variant="surface"
+          className="divide-y divide-[var(--separator)] px-4 text-[13px]"
+        >
+          {[
+            {
+              code: "401",
+              meaning: "Missing, invalid, or revoked am_ application key.",
+            },
+            {
+              code: "403",
+              meaning:
+                "Application disabled or not permitted for the requested provider/model.",
+            },
+            {
+              code: "429",
+              meaning:
+                "Application RPM/RPD/TPD/concurrency limit exceeded, or all upstream keys rate-limited.",
+            },
+            {
+              code: "502 / 503 / 504",
+              meaning:
+                "Upstream provider unavailable, circuit breaker open, or request timed out.",
+            },
+          ].map((row) => (
+            <div
+              key={row.code}
+              className="flex flex-wrap items-baseline justify-between gap-3 py-3"
+            >
+              <code className="rounded-[6px] bg-[var(--card)] px-2 py-0.5 font-mono text-[12px] font-semibold text-[var(--text)]">
+                {row.code}
+              </code>
+              <span className="flex-1 text-right text-[var(--text-secondary)]">
+                {row.meaning}
+              </span>
+            </div>
+          ))}
+        </Card>
+      </div>
     </div>
   );
 }

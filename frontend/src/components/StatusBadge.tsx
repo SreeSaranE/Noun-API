@@ -1,37 +1,24 @@
 const STYLES: Record<string, string> = {
-  active:
-    "bg-emerald-500/12 text-emerald-700 dark:text-emerald-400 border-emerald-500/25",
-  healthy:
-    "bg-emerald-500/12 text-emerald-700 dark:text-emerald-400 border-emerald-500/25",
-  success:
-    "bg-emerald-500/12 text-emerald-700 dark:text-emerald-400 border-emerald-500/25",
-  enabled:
-    "bg-emerald-500/12 text-emerald-700 dark:text-emerald-400 border-emerald-500/25",
-  rate_limited:
-    "bg-amber-500/12 text-amber-700 dark:text-amber-400 border-amber-500/25",
-  cooldown:
-    "bg-amber-500/12 text-amber-700 dark:text-amber-400 border-amber-500/25",
-  degraded:
-    "bg-amber-500/12 text-amber-700 dark:text-amber-400 border-amber-500/25",
-  quota_exhausted:
-    "bg-orange-500/12 text-orange-700 dark:text-orange-400 border-orange-500/25",
-  invalid:
-    "bg-rose-500/12 text-rose-700 dark:text-rose-400 border-rose-500/25",
-  error:
-    "bg-rose-500/12 text-rose-700 dark:text-rose-400 border-rose-500/25",
-  unavailable:
-    "bg-rose-500/12 text-rose-700 dark:text-rose-400 border-rose-500/25",
-  disabled:
-    "bg-[var(--surface)] text-[var(--text-secondary)] border-[var(--separator)]",
+  active: "border-[var(--success)] text-[var(--success)]",
+  healthy: "border-[var(--success)] text-[var(--success)]",
+  success: "border-[var(--success)] text-[var(--success)]",
+  enabled: "border-[var(--success)] text-[var(--success)]",
+  rate_limited: "border-[var(--warning)] text-[var(--warning)]",
+  cooldown: "border-[var(--warning)] text-[var(--warning)]",
+  degraded: "border-[var(--warning)] text-[var(--warning)]",
+  quota_exhausted: "border-[var(--warning)] text-[var(--warning)]",
+  invalid: "border-[var(--danger)] text-[var(--danger)]",
+  error: "border-[var(--danger)] text-[var(--danger)]",
+  unavailable: "border-[var(--danger)] text-[var(--danger)]",
+  disabled: "border-[var(--separator)] text-[var(--text-secondary)]",
 };
 
 export function StatusBadge({ status }: { status: string }) {
   const cls =
-    STYLES[status] ||
-    "bg-[var(--surface)] text-[var(--text-secondary)] border-[var(--separator)]";
+    STYLES[status] || "border-[var(--separator)] text-[var(--text-secondary)]";
   return (
     <span
-      className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-[12px] font-medium capitalize ${cls}`}
+      className={`inline-flex items-center rounded-full border bg-[var(--card)] px-2.5 py-0.5 text-[12px] font-medium capitalize ${cls}`}
     >
       {status.replace(/_/g, " ")}
     </span>

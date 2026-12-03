@@ -1,3 +1,5 @@
+import re
+
 from httpx import AsyncClient
 
 
@@ -38,6 +40,31 @@ async def test_applications_models_and_routing_crud(client: AsyncClient):
     app_id = app_data["id"]
     assert app_data["generated_api_key"].startswith("am_")
     first_key_id = app_data["keys"][0]["id"]
+    assert re.match(
+        r"^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} UTC$",
+        app_data["keys"][0]["label"],
+    )
+
+    # Generate additional key without explicit label -> timestamp label
+    gen_ts_res = await client.post(
+        f"/api/admin/applications/{app_id}/keys",
+        headers=headers,
+        json={},
+    )
+    assert gen_ts_res.status_code == 201
+    assert re.match(
+        r"^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} UTC$",
+        gen_ts_res.json()["key"]["label"],
+    )
+
+    # Generate additional key with custom label -> preserves custom label
+    gen_custom_res = await client.post(
+        f"/api/admin/applications/{app_id}/keys",
+        headers=headers,
+        json={"label": "Custom CI Key"},
+    )
+    assert gen_custom_res.status_code == 201
+    assert gen_custom_res.json()["key"]["label"] == "Custom CI Key"
 
     # Delete key
     del_res = await client.delete(

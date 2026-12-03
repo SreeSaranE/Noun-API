@@ -4,13 +4,14 @@ from typing import Literal
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, Field, field_validator
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.crypto import decrypt_api_key, encrypt_api_key, mask_api_key
 from app.core.security import get_current_admin
 from app.core.url_safety import validate_provider_base_url
-from app.db.models import Provider, ProviderKey, User
+from app.db.base import utc_now
+from app.db.models import Model, Provider, ProviderKey, RoutingPolicy, User
 from app.db.session import get_db
 from app.gateway.cache import TTLCache, is_cache_hit
 from app.providers.base import ProviderError
@@ -183,7 +184,11 @@ async def list_providers(
     _: User = Depends(get_current_admin),
     db: AsyncSession = Depends(get_db),
 ) -> list[ProviderResponse]:
-    result = await db.execute(select(Provider).order_by(Provider.created_at.asc()))
+    result = await db.execute(
+        select(Provider)
+        .where(Provider.deleted_at.is_(None))
+        .order_by(Provider.created_at.asc())
+    )
     return [_provider_to_response(p) for p in result.scalars().all()]
 
 
@@ -193,7 +198,9 @@ async def create_provider(
     _: User = Depends(get_current_admin),
     db: AsyncSession = Depends(get_db),
 ) -> ProviderResponse:
-    existing = await db.execute(select(Provider).where(Provider.name == body.name))
+    existing = await db.execute(
+        select(Provider).where(Provider.name == body.name, Provider.deleted_at.is_(None))
+    )
     if existing.scalar_one_or_none() is not None:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
@@ -222,12 +229,16 @@ async def update_provider(
     db: AsyncSession = Depends(get_db),
 ) -> ProviderResponse:
     provider = await db.get(Provider, provider_id)
-    if provider is None:
+    if provider is None or provider.deleted_at is not None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Provider not found")
 
     if body.name is not None and body.name != provider.name:
         existing = await db.execute(
-            select(Provider).where(Provider.name == body.name, Provider.id != provider_id)
+            select(Provider).where(
+                Provider.name == body.name,
+                Provider.id != provider_id,
+                Provider.deleted_at.is_(None),
+            )
         )
         if existing.scalar_one_or_none() is not None:
             raise HTTPException(
@@ -258,9 +269,27 @@ async def delete_provider(
     db: AsyncSession = Depends(get_db),
 ) -> None:
     provider = await db.get(Provider, provider_id)
-    if provider is None:
+    if provider is None or provider.deleted_at is not None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Provider not found")
-    await db.delete(provider)
+
+    now = utc_now()
+    provider.deleted_at = now
+    provider.is_enabled = False
+    await db.execute(
+        update(ProviderKey)
+        .where(ProviderKey.provider_id == provider_id, ProviderKey.deleted_at.is_(None))
+        .values(deleted_at=now, status="disabled")
+    )
+    await db.execute(
+        update(Model)
+        .where(Model.provider_id == provider_id, Model.deleted_at.is_(None))
+        .values(deleted_at=now, is_enabled=False)
+    )
+    await db.execute(
+        update(RoutingPolicy)
+        .where(RoutingPolicy.primary_provider_id == provider_id)
+        .values(is_enabled=False)
+    )
     await db.commit()
 
 
@@ -270,7 +299,11 @@ async def list_all_keys(
     _: User = Depends(get_current_admin),
     db: AsyncSession = Depends(get_db),
 ) -> list[ProviderKeyResponse]:
-    stmt = select(ProviderKey).order_by(ProviderKey.priority.asc(), ProviderKey.created_at.asc())
+    stmt = (
+        select(ProviderKey)
+        .where(ProviderKey.deleted_at.is_(None))
+        .order_by(ProviderKey.priority.asc(), ProviderKey.created_at.asc())
+    )
     if provider_id is not None:
         stmt = stmt.where(ProviderKey.provider_id == provider_id)
     result = await db.execute(stmt)
@@ -289,7 +322,7 @@ async def add_provider_key(
     db: AsyncSession = Depends(get_db),
 ) -> ProviderKeyResponse:
     provider = await db.get(Provider, provider_id)
-    if provider is None:
+    if provider is None or provider.deleted_at is not None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Provider not found")
 
     key = ProviderKey(
@@ -316,7 +349,7 @@ async def update_provider_key(
     db: AsyncSession = Depends(get_db),
 ) -> ProviderKeyResponse:
     key = await db.get(ProviderKey, key_id)
-    if key is None:
+    if key is None or key.deleted_at is not None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Provider key not found")
 
     if body.label is not None:
@@ -347,7 +380,7 @@ async def reset_provider_key_status(
     db: AsyncSession = Depends(get_db),
 ) -> ProviderKeyResponse:
     key = await db.get(ProviderKey, key_id)
-    if key is None:
+    if key is None or key.deleted_at is not None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Provider key not found")
     key.status = "active"
     key.cooldown_until = None
@@ -363,10 +396,10 @@ async def test_provider_key(
     db: AsyncSession = Depends(get_db),
 ) -> KeyTestResponse:
     key = await db.get(ProviderKey, key_id)
-    if key is None:
+    if key is None or key.deleted_at is not None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Provider key not found")
     provider = await db.get(Provider, key.provider_id)
-    if provider is None:
+    if provider is None or provider.deleted_at is not None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Provider not found")
 
     try:
@@ -405,9 +438,10 @@ async def delete_provider_key(
     db: AsyncSession = Depends(get_db),
 ) -> None:
     key = await db.get(ProviderKey, key_id)
-    if key is None:
+    if key is None or key.deleted_at is not None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Provider key not found")
-    await db.delete(key)
+    key.deleted_at = utc_now()
+    key.status = "disabled"
     await db.commit()
 
 
@@ -419,7 +453,7 @@ async def list_available_provider_models(
     db: AsyncSession = Depends(get_db),
 ) -> list[UpstreamModelResponse]:
     provider = await db.get(Provider, provider_id)
-    if provider is None:
+    if provider is None or provider.deleted_at is not None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Provider not found")
 
     if not refresh:
@@ -434,7 +468,7 @@ async def list_available_provider_models(
 
     keys_res = await db.execute(
         select(ProviderKey)
-        .where(ProviderKey.provider_id == provider_id)
+        .where(ProviderKey.provider_id == provider_id, ProviderKey.deleted_at.is_(None))
         .order_by(ProviderKey.priority.asc(), ProviderKey.created_at.asc())
     )
     all_keys = keys_res.scalars().all()
