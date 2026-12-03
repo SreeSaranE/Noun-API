@@ -11,6 +11,7 @@ from app.providers.base import (
     NormalizedUsage,
     ProviderError,
     StreamChunk,
+    UpstreamModelInfo,
     parse_retry_after,
 )
 
@@ -166,3 +167,29 @@ class NvidiaNimAdapter(BaseProviderAdapter):
             return True, "Key is valid", None
         err = self.classify_error(resp.status_code, resp.text, resp.headers)
         return False, err.message, err.category
+
+    async def list_models(
+        self,
+        client: httpx.AsyncClient,
+        base_url: str,
+        api_key: str,
+    ) -> list[UpstreamModelInfo]:
+        url = f"{base_url.rstrip('/')}/models"
+        resp = await client.get(url, headers=self._headers(api_key))
+        if resp.status_code >= 400:
+            raise self.classify_error(resp.status_code, resp.text, resp.headers)
+
+        data = resp.json()
+        models: list[UpstreamModelInfo] = []
+        seen: set[str] = set()
+        for item in data.get("data") or []:
+            if not isinstance(item, dict):
+                continue
+            model_id = str(item.get("id") or "").strip()
+            if not model_id or model_id in seen:
+                continue
+            seen.add(model_id)
+            models.append(UpstreamModelInfo(id=model_id))
+
+        models.sort(key=lambda m: m.id)
+        return models

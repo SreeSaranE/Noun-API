@@ -53,6 +53,13 @@ class StreamChunk:
     usage: NormalizedUsage | None = None
 
 
+@dataclass
+class UpstreamModelInfo:
+    id: str
+    display_name: str | None = None
+    context_limit: int | None = None
+
+
 def parse_retry_after(headers: httpx.Headers) -> int | None:
     """Parse integer Retry-After header in seconds if present."""
     raw = headers.get("retry-after")
@@ -103,6 +110,15 @@ class BaseProviderAdapter(ABC):
         api_key: str,
     ) -> tuple[bool, str, ErrorCategory | None]:
         """Validate whether an upstream API key is accepted by the provider."""
+
+    async def list_models(
+        self,
+        client: httpx.AsyncClient,
+        base_url: str,
+        api_key: str,
+    ) -> list[UpstreamModelInfo]:
+        """List available upstream models from the provider."""
+        return []
 
     @abstractmethod
     def classify_error(

@@ -105,12 +105,12 @@ export function ApplicationsPage() {
     }
   }
 
-  async function revokeKey(appId: string, keyId: string) {
+  async function deleteKey(appId: string, keyId: string) {
     try {
-      await apiRequest(`/api/admin/applications/${appId}/keys/${keyId}/revoke`, {
-        method: "POST",
+      await apiRequest(`/api/admin/applications/${appId}/keys/${keyId}`, {
+        method: "DELETE",
       });
-      pushToast("Key revoked", "info");
+      pushToast("Key deleted", "info");
       loadApps();
     } catch (err: any) {
       pushToast(err.message, "error");
@@ -314,14 +314,12 @@ export function ApplicationsPage() {
                       </code>
                       <StatusBadge status={k.is_active ? "active" : "disabled"} />
                     </div>
-                    {k.is_active && (
                       <button
-                        onClick={() => revokeKey(app.id, k.id)}
+                        onClick={() => deleteKey(app.id, k.id)}
                         className="text-[13px] font-medium text-[var(--danger)] hover:underline"
                       >
-                        Revoke
+                        Delete
                       </button>
-                    )}
                   </div>
                 ))}
               </div>
