@@ -1,6 +1,11 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { ArrowDown, ArrowUp, RefreshCw } from "lucide-react";
-import { Bar, BarChart, CartesianGrid, XAxis, YAxis } from "recharts";
 import { cachedApiRequest } from "../api/cache";
 import { ApiError } from "../api/client";
 import type {
@@ -12,18 +17,11 @@ import type {
   UsageResponse,
 } from "../api/types";
 import { StatusBadge } from "../components/StatusBadge";
+import { ActivityChart } from "../components/ui/ActivityChart";
 import { BentoTile } from "../components/ui/BentoTile";
 import { BlockLabel } from "../components/ui/BlockLabel";
 import { Button } from "../components/ui/Button";
 import { Card } from "../components/ui/Card";
-import {
-  ChartConfig,
-  ChartContainer,
-  ChartLegend,
-  ChartLegendContent,
-  ChartTooltip,
-  ChartTooltipContent,
-} from "../components/ui/Chart";
 import { EmptyState } from "../components/ui/EmptyState";
 import { Select } from "../components/ui/Input";
 import { KvCard } from "../components/ui/KvCard";
@@ -40,19 +38,9 @@ import { useToast } from "../context/ToastContext";
 import { formatCompact, summarizeAppLimits } from "../utils/format";
 import {
   buildRollingTimeSeries,
-  getXAxisInterval,
   type TimeRangeWindow,
 } from "../utils/timeseries";
 import { getErrorMessage } from "../utils/validation";
-
-const REQUESTS_CHART_CONFIG = {
-  requests: { label: "Requests", color: "var(--chart-1)" },
-  errors: { label: "Errors", color: "var(--chart-2)" },
-} satisfies ChartConfig;
-
-const TOKENS_CHART_CONFIG = {
-  tokens: { label: "Tokens", color: "var(--chart-1)" },
-} satisfies ChartConfig;
 
 type WindowOption = TimeRangeWindow;
 type BreakdownTab = "model" | "provider" | "app" | "key";
@@ -254,17 +242,6 @@ export function OverviewPage() {
     [series]
   );
 
-  const bucketLabels = useMemo(() => {
-    const tickMap = new Map<string, string>();
-    const tooltipMap = new Map<string, string>();
-    for (const pt of series) {
-      tickMap.set(pt.bucket, pt.label);
-      tooltipMap.set(pt.bucket, pt.tooltipLabel);
-    }
-    return { tickMap, tooltipMap };
-  }, [series]);
-
-  const xAxisInterval = getXAxisInterval(days);
   const provMap = useMemo(
     () => new Map(providers.map((p) => [p.id, p.name])),
     [providers]
@@ -496,20 +473,18 @@ export function OverviewPage() {
 
           {tab === "usage" ? (
             <div className="space-y-4">
-              {/* Traffic Chart Card */}
+              {/* Traffic Activity Card */}
               <Card variant="surface" className="p-5">
                 <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-                  <div>
+                  <div className="flex items-center gap-2.5">
                     <h2 className="text-[15px] font-semibold tracking-[-0.01em] text-[var(--text)]">
-                      {chartMetric === "requests"
-                        ? "Requests & Errors"
-                        : "Token Usage"}
+                      {chartMetric === "requests" ? "Requests" : "Token Usage"}
                     </h2>
-                    <p className="text-[13px] text-[var(--text-secondary)]">
-                      Gateway volume over the last{" "}
-                      {days === "1" ? "24 hours" : `${days} days`}
-                    </p>
+                    <span className="text-[12px] text-[var(--text-tertiary)]">
+                      {days === "1" ? "Last 24 hours" : `Last ${days} days`}
+                    </span>
                   </div>
+
                   <SegmentedControl<"requests" | "tokens">
                     size="sm"
                     variant="inverted"
@@ -524,7 +499,7 @@ export function OverviewPage() {
                 </div>
 
                 {loadingUsage ? (
-                  <Skeleton className="h-64 w-full" />
+                  <Skeleton className="h-56 w-full" />
                 ) : usageError ? (
                   <SectionError
                     message={usageError}
@@ -553,104 +528,12 @@ export function OverviewPage() {
                         : "Send requests through /v1/chat/completions to populate usage charts."
                     }
                   />
-                ) : chartMetric === "requests" ? (
-                  <ChartContainer
-                    config={REQUESTS_CHART_CONFIG}
-                    ariaLabel="Gateway requests and errors over time"
-                    className="h-64"
-                  >
-                    <BarChart data={series} margin={{ left: 0, right: 8, top: 8 }}>
-                      <CartesianGrid
-                        vertical={false}
-                        strokeDasharray="3 3"
-                        stroke="var(--separator)"
-                      />
-                      <XAxis
-                        dataKey="bucket"
-                        tickLine={false}
-                        axisLine={false}
-                        tickMargin={8}
-                        interval={xAxisInterval}
-                        tickFormatter={(val: string) =>
-                          bucketLabels.tickMap.get(val) ?? val
-                        }
-                      />
-                      <YAxis
-                        tickLine={false}
-                        axisLine={false}
-                        width={44}
-                        tickFormatter={formatCompact}
-                      />
-                      <ChartTooltip
-                        cursor={{ fill: "var(--card)", opacity: 0.5 }}
-                        content={
-                          <ChartTooltipContent
-                            indicator="dot"
-                            labelFormatter={(val) =>
-                              bucketLabels.tooltipMap.get(val) ?? val
-                            }
-                          />
-                        }
-                      />
-                      <Bar
-                        dataKey="requests"
-                        fill="var(--color-requests)"
-                        radius={[4, 4, 0, 0]}
-                      />
-                      <Bar
-                        dataKey="errors"
-                        fill="var(--color-errors)"
-                        radius={[4, 4, 0, 0]}
-                      />
-                      <ChartLegend content={<ChartLegendContent />} />
-                    </BarChart>
-                  </ChartContainer>
                 ) : (
-                  <ChartContainer
-                    config={TOKENS_CHART_CONFIG}
-                    ariaLabel="Gateway token usage over time"
-                    className="h-64"
-                  >
-                    <BarChart data={series} margin={{ left: 0, right: 8, top: 8 }}>
-                      <CartesianGrid
-                        vertical={false}
-                        strokeDasharray="3 3"
-                        stroke="var(--separator)"
-                      />
-                      <XAxis
-                        dataKey="bucket"
-                        tickLine={false}
-                        axisLine={false}
-                        tickMargin={8}
-                        interval={xAxisInterval}
-                        tickFormatter={(val: string) =>
-                          bucketLabels.tickMap.get(val) ?? val
-                        }
-                      />
-                      <YAxis
-                        tickLine={false}
-                        axisLine={false}
-                        width={48}
-                        tickFormatter={formatCompact}
-                      />
-                      <ChartTooltip
-                        cursor={{ fill: "var(--card)", opacity: 0.5 }}
-                        content={
-                          <ChartTooltipContent
-                            indicator="dot"
-                            labelFormatter={(val) =>
-                              bucketLabels.tooltipMap.get(val) ?? val
-                            }
-                          />
-                        }
-                      />
-                      <Bar
-                        dataKey="tokens"
-                        fill="var(--color-tokens)"
-                        radius={[4, 4, 0, 0]}
-                      />
-                    </BarChart>
-                  </ChartContainer>
+                  <ActivityChart
+                    series={series}
+                    metric={chartMetric}
+                    window={days}
+                  />
                 )}
               </Card>
 

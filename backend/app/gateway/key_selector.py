@@ -54,7 +54,7 @@ async def get_eligible_keys_cached(
     else:
         res = await db.execute(
             select(ProviderKey)
-            .where(ProviderKey.provider_id == provider_id)
+            .where(ProviderKey.provider_id == provider_id, ProviderKey.deleted_at.is_(None))
             .order_by(ProviderKey.priority.asc(), ProviderKey.created_at.asc())
         )
         keys = [_snapshot_key(k) for k in res.scalars().all()]
@@ -85,7 +85,7 @@ async def get_eligible_keys(
     excluded = exclude_key_ids or set()
     res = await db.execute(
         select(ProviderKey)
-        .where(ProviderKey.provider_id == provider_id)
+        .where(ProviderKey.provider_id == provider_id, ProviderKey.deleted_at.is_(None))
         .order_by(ProviderKey.priority.asc(), ProviderKey.created_at.asc())
     )
     keys = list(res.scalars().all())

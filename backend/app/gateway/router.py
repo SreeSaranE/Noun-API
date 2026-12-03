@@ -72,7 +72,12 @@ async def list_available_models(
                 Provider.name.label("provider_name"),
             )
             .join(Provider, Model.provider_id == Provider.id)
-            .where(Model.is_enabled.is_(True), Provider.is_enabled.is_(True))
+            .where(
+                Model.is_enabled.is_(True),
+                Model.deleted_at.is_(None),
+                Provider.is_enabled.is_(True),
+                Provider.deleted_at.is_(None),
+            )
         )
         rows = (await db.execute(stmt)).all()
         entries = [

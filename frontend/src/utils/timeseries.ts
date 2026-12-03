@@ -3,6 +3,8 @@ import type { TimeSeriesPoint } from "../api/types";
 export type TimeRangeWindow = "1" | "7" | "30";
 
 export interface ChartBucketPoint extends TimeSeriesPoint {
+  /** Successful requests in this bucket. */
+  success: number;
   /** Short chronological label for X-axis ticks (e.g. "3 AM", "12 AM", "Dec 3"). */
   label: string;
   /** Full chronological label for tooltips (e.g. "Dec 3, 2 AM", "Dec 3, 2026"). */
@@ -93,13 +95,16 @@ export function buildRollingTimeSeries(
       const d = new Date(ts);
       const key = formatUtcHourKey(d);
       const existing = byBucket.get(key);
+      const requests = existing?.requests ?? 0;
+      const errors = existing?.errors ?? 0;
       result.push({
         bucket: key,
         label: hourTickFormatter.format(d),
         tooltipLabel: hourTooltipFormatter.format(d),
         timestampMs: ts,
-        requests: existing?.requests ?? 0,
-        errors: existing?.errors ?? 0,
+        requests,
+        errors,
+        success: Math.max(0, requests - errors),
         tokens: existing?.tokens ?? 0,
         avg_latency_ms: existing?.avg_latency_ms ?? 0,
       });
@@ -123,13 +128,16 @@ export function buildRollingTimeSeries(
     const d = new Date(ts);
     const key = formatUtcDayKey(d);
     const existing = byBucket.get(key);
+    const requests = existing?.requests ?? 0;
+    const errors = existing?.errors ?? 0;
     result.push({
       bucket: key,
       label: dayTickFormatter.format(d),
       tooltipLabel: dayTooltipFormatter.format(d),
       timestampMs: ts,
-      requests: existing?.requests ?? 0,
-      errors: existing?.errors ?? 0,
+      requests,
+      errors,
+      success: Math.max(0, requests - errors),
       tokens: existing?.tokens ?? 0,
       avg_latency_ms: existing?.avg_latency_ms ?? 0,
     });

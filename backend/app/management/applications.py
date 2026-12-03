@@ -7,6 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.crypto import generate_client_api_key, hash_client_api_key
 from app.core.security import get_current_admin
+from app.db.base import utc_now
 from app.db.models import Application, ApplicationKey, RequestLog, User
 from app.db.session import get_db
 from app.gateway.cache import auth_cache
@@ -156,7 +157,11 @@ async def list_applications(
     _: User = Depends(get_current_admin),
     db: AsyncSession = Depends(get_db),
 ) -> list[ApplicationResponse]:
-    res = await db.execute(select(Application).order_by(Application.created_at.desc()))
+    res = await db.execute(
+        select(Application)
+        .where(Application.deleted_at.is_(None))
+        .order_by(Application.created_at.desc())
+    )
     apps = res.scalars().all()
     if not apps:
         return []
@@ -201,7 +206,9 @@ async def create_application(
     _: User = Depends(get_current_admin),
     db: AsyncSession = Depends(get_db),
 ) -> ApplicationCreateResponse:
-    existing = await db.execute(select(Application).where(Application.name == body.name))
+    existing = await db.execute(
+        select(Application).where(Application.name == body.name, Application.deleted_at.is_(None))
+    )
     if existing.scalar_one_or_none() is not None:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
@@ -246,7 +253,7 @@ async def update_application(
     db: AsyncSession = Depends(get_db),
 ) -> ApplicationResponse:
     app = await db.get(Application, application_id)
-    if app is None:
+    if app is None or app.deleted_at is not None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Application not found")
 
     if body.name is not None:
@@ -255,6 +262,7 @@ async def update_application(
                 select(Application).where(
                     Application.name == body.name,
                     Application.id != application_id,
+                    Application.deleted_at.is_(None),
                 )
             )
             if existing is not None:
@@ -292,10 +300,26 @@ async def delete_application(
     db: AsyncSession = Depends(get_db),
 ) -> None:
     app = await db.get(Application, application_id)
-    if app is None:
+    if app is None or app.deleted_at is not None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Application not found")
-    await db.delete(app)
+
+    now = utc_now()
+    app.deleted_at = now
+    app.is_active = False
+
+    keys_res = await db.execute(
+        select(ApplicationKey).where(ApplicationKey.application_id == application_id)
+    )
+    key_hashes: list[str] = []
+    for k in keys_res.scalars().all():
+        k.is_active = False
+        if k.revoked_at is None:
+            k.revoked_at = now
+        key_hashes.append(k.key_hash)
+
     await db.commit()
+    for kh in key_hashes:
+        auth_cache.delete(kh)
 
 
 @router.post(
@@ -310,7 +334,7 @@ async def create_application_key(
     db: AsyncSession = Depends(get_db),
 ) -> GeneratedAppKeyResponse:
     app = await db.get(Application, application_id)
-    if app is None:
+    if app is None or app.deleted_at is not None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Application not found")
 
     raw_key, prefix = generate_client_api_key()

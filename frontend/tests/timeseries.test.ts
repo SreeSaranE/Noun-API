@@ -57,10 +57,16 @@ test("buildRollingTimeSeries builds 24 chronological hourly buckets with date ro
     assert.equal(series[i].timestampMs - series[i - 1].timestampMs, 3_600_000);
   }
 
-  // Preserved values and zero-filled gaps
+  // Preserved values, success count, and zero-filled gaps
   assert.equal(series[0].requests, 12);
+  assert.equal(series[0].success, 11);
+  assert.equal(series[0].errors, 1);
   assert.equal(series[1].requests, 0);
+  assert.equal(series[1].success, 0);
+  assert.equal(series[1].errors, 0);
   assert.equal(series[21].requests, 7);
+  assert.equal(series[21].success, 7);
+  assert.equal(series[21].errors, 0);
   assert.equal(series[23].requests, 4);
   assert.equal(
     series.some((pt) => pt.bucket === "2026-12-02 01:00"),

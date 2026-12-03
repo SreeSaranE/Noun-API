@@ -79,7 +79,10 @@ async def _validate_fallback_providers(
     found = set(
         (
             await db.execute(
-                select(Provider.id).where(Provider.id.in_(fallback_provider_ids))
+                select(Provider.id).where(
+                    Provider.id.in_(fallback_provider_ids),
+                    Provider.deleted_at.is_(None),
+                )
             )
         )
         .scalars()
@@ -109,7 +112,7 @@ async def create_routing_policy(
     db: AsyncSession = Depends(get_db),
 ) -> RoutingPolicyResponse:
     provider = await db.get(Provider, body.primary_provider_id)
-    if provider is None:
+    if provider is None or provider.deleted_at is not None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail="Primary provider not found"
         )
@@ -166,7 +169,7 @@ async def update_routing_policy(
         policy.model_pattern = body.model_pattern
     if body.primary_provider_id is not None:
         provider = await db.get(Provider, body.primary_provider_id)
-        if provider is None:
+        if provider is None or provider.deleted_at is not None:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND, detail="Primary provider not found"
             )

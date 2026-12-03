@@ -3,6 +3,7 @@ from collections.abc import AsyncGenerator
 from typing import Any
 
 import certifi
+from sqlalchemy import event
 from sqlalchemy.ext.asyncio import (
     AsyncEngine,
     AsyncSession,
@@ -52,7 +53,15 @@ def build_engine(database_url: str | None = None) -> AsyncEngine:
     if connect_args:
         engine_kwargs["connect_args"] = connect_args
 
-    return create_async_engine(url, **engine_kwargs)
+    created = create_async_engine(url, **engine_kwargs)
+    if url.startswith("sqlite"):
+        @event.listens_for(created.sync_engine, "connect")
+        def _set_sqlite_pragma(dbapi_connection, _connection_record):
+            cursor = dbapi_connection.cursor()
+            cursor.execute("PRAGMA foreign_keys=ON")
+            cursor.close()
+
+    return created
 
 
 engine = build_engine()

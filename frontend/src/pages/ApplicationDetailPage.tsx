@@ -162,6 +162,7 @@ export function ApplicationDetailPage() {
         }
       );
       invalidateApiCache("/api/admin/applications");
+      invalidateApiCache("/api/admin/analytics");
       setApp(updated);
     } catch (err) {
       setApp((prev) => (prev ? { ...prev, is_active: previous } : prev));
@@ -198,6 +199,7 @@ export function ApplicationDetailPage() {
         { method: "DELETE" }
       );
       invalidateApiCache("/api/admin/applications");
+      invalidateApiCache("/api/admin/analytics");
       pushToast("API key deleted", "info");
       setDeleteKeyTarget(null);
       await loadApp(true);
@@ -216,6 +218,7 @@ export function ApplicationDetailPage() {
         method: "DELETE",
       });
       invalidateApiCache("/api/admin/applications");
+      invalidateApiCache("/api/admin/analytics");
       pushToast("Application deleted", "info");
       navigate("/applications", { replace: true });
     } catch (err) {
@@ -262,6 +265,7 @@ export function ApplicationDetailPage() {
         }
       );
       invalidateApiCache("/api/admin/applications");
+      invalidateApiCache("/api/admin/analytics");
       setApp(updated);
       pushToast("Limits & restrictions saved", "success");
     } catch (err) {

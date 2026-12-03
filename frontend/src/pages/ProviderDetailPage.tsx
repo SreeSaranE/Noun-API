@@ -99,6 +99,7 @@ export function ProviderDetailPage() {
         }
       );
       invalidateApiCache("/api/admin/providers");
+      invalidateApiCache("/api/admin/analytics");
       setProvider(updated);
     } catch (err) {
       setProvider((prev) =>
@@ -145,6 +146,7 @@ export function ProviderDetailPage() {
         }),
       });
       invalidateApiCache("/api/admin/keys");
+      invalidateApiCache("/api/admin/analytics");
       setAddKeyOpen(false);
       pushToast("Upstream API key encrypted & saved", "success");
       await loadData(true);
@@ -194,6 +196,7 @@ export function ProviderDetailPage() {
         method: "DELETE",
       });
       invalidateApiCache("/api/admin/keys");
+      invalidateApiCache("/api/admin/analytics");
       pushToast("Key deleted", "info");
       setDeleteKeyTarget(null);
       await loadData(true);
@@ -214,6 +217,7 @@ export function ProviderDetailPage() {
       invalidateApiCache("/api/admin/providers");
       invalidateApiCache("/api/admin/keys");
       invalidateApiCache("/api/admin/models");
+      invalidateApiCache("/api/admin/analytics");
       pushToast("Provider deleted", "info");
       navigate("/providers", { replace: true });
     } catch (err) {

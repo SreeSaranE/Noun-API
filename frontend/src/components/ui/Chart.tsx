@@ -82,6 +82,7 @@ interface ChartTooltipContentProps {
   hideLabel?: boolean;
   indicator?: "dot" | "line";
   labelFormatter?: (label: string) => React.ReactNode;
+  valueFormatter?: (value: number | string, key: string) => React.ReactNode;
 }
 
 export function ChartTooltipContent({
@@ -91,6 +92,7 @@ export function ChartTooltipContent({
   hideLabel = false,
   indicator = "dot",
   labelFormatter,
+  valueFormatter,
 }: ChartTooltipContentProps) {
   const { config } = useChart();
 
@@ -112,7 +114,11 @@ export function ChartTooltipContent({
           const itemColor = item.color || itemConfig?.color || "var(--accent)";
           const displayLabel = itemConfig?.label ?? item.name ?? key;
           const displayValue =
-            typeof item.value === "number" ? item.value.toLocaleString() : item.value;
+            valueFormatter && item.value !== undefined
+              ? valueFormatter(item.value, key)
+              : typeof item.value === "number"
+                ? item.value.toLocaleString()
+                : item.value;
 
           return (
             <div key={key} className="flex items-center justify-between gap-4">

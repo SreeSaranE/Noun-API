@@ -300,6 +300,7 @@ async def execute_chat_completion(
                     "application_id": app.id,
                     "provider_id": provider.id,
                     "provider_key_id": key.id,
+                    "model_id": target_model_record.id if target_model_record else None,
                     "model_requested": model_requested,
                     "model_resolved": target_model,
                     "status": "success",
@@ -431,11 +432,13 @@ async def execute_chat_completion(
         else f"No eligible API keys available for provider '{route.provider.name}'"
     )
 
+    last_attempt = attempts[-1] if attempts else None
     req_err_log = RequestLog(
         id=request_id,
         application_id=app.id,
-        provider_id=route.provider.id,
-        provider_key_id=None,
+        provider_id=last_attempt.provider_id if last_attempt else route.provider.id,
+        provider_key_id=last_attempt.provider_key_id if last_attempt else None,
+        model_id=route.model_record.id if route.model_record else None,
         model_requested=model_requested,
         model_resolved=route.upstream_model,
         status="rate_limited" if final_status == 429 else "error",
@@ -616,11 +619,14 @@ async def prepare_stream_and_execute(
             if last_error
             else f"No eligible API keys available for provider '{route.provider.name}'"
         )
+        last_attempt = attempts[-1] if attempts else None
         db.add(
             RequestLog(
                 id=request_id,
                 application_id=app.id,
-                provider_id=route.provider.id,
+                provider_id=last_attempt.provider_id if last_attempt else route.provider.id,
+                provider_key_id=last_attempt.provider_key_id if last_attempt else None,
+                model_id=route.model_record.id if route.model_record else None,
                 model_requested=model_requested,
                 model_resolved=route.upstream_model,
                 status="rate_limited" if final_status == 429 else "error",
@@ -654,6 +660,7 @@ async def prepare_stream_and_execute(
     resolved_model_record = (
         selected_target.model_record if selected_target else route.model_record
     )
+    resolved_model_id = resolved_model_record.id if resolved_model_record else None
     input_cost_per_1m = resolved_model_record.input_cost_per_1m if resolved_model_record else None
     output_cost_per_1m = resolved_model_record.output_cost_per_1m if resolved_model_record else None
     attempt_snapshots = [
@@ -723,6 +730,7 @@ async def prepare_stream_and_execute(
                             application_id=app_id,
                             provider_id=selected_provider_id,
                             provider_key_id=selected_key_id,
+                            model_id=resolved_model_id,
                             model_requested=model_requested,
                             model_resolved=upstream_model,
                             status=stream_status,

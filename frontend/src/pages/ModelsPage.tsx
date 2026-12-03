@@ -181,6 +181,7 @@ export function ModelsPage() {
         }),
       });
       invalidateApiCache("/api/admin/models");
+      invalidateApiCache("/api/admin/analytics");
       setCreateOpen(false);
       pushToast("Model registered", "success");
       await load(true);
@@ -202,6 +203,7 @@ export function ModelsPage() {
         body: JSON.stringify({ is_enabled: nextEnabled }),
       });
       invalidateApiCache("/api/admin/models");
+      invalidateApiCache("/api/admin/analytics");
       setModels((prev) => prev.map((m) => (m.id === target.id ? updated : m)));
     } catch (err) {
       setModels((prev) =>
@@ -217,6 +219,7 @@ export function ModelsPage() {
     try {
       await apiRequest(`/api/admin/models/${deleteTarget.id}`, { method: "DELETE" });
       invalidateApiCache("/api/admin/models");
+      invalidateApiCache("/api/admin/analytics");
       pushToast("Model deleted", "info");
       setDeleteTarget(null);
       await load(true);

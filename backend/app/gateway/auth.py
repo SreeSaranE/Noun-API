@@ -92,7 +92,7 @@ async def authenticate_application(
         )
 
     app_key, application = row
-    if not app_key.is_active or app_key.revoked_at is not None:
+    if not app_key.is_active or app_key.revoked_at is not None or application.deleted_at is not None:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail={"error": {"message": "API key has been revoked", "type": "authentication_error"}},
