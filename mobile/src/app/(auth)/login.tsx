@@ -15,12 +15,12 @@ import { SafeAreaView } from "react-native-safe-area-context";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import { checkServerAvailable, DEFAULT_API_URL } from "../../api/client";
 import { Button } from "../../components/ui/Button";
-import { Card } from "../../components/ui/Card";
 import { Input } from "../../components/ui/Input";
 import { useAuth } from "../../context/AuthContext";
 import { useToast } from "../../context/ToastContext";
 import { useTheme } from "../../theme/ThemeContext";
-import { spacing, type } from "../../theme/tokens";
+import { fonts, radius, spacing, type } from "../../theme/tokens";
+import { validateServerUrl } from "../../utils/validation";
 
 export default function LoginScreen() {
   const { colors } = useTheme();
@@ -79,10 +79,11 @@ export default function LoginScreen() {
       return;
     }
 
-    if (!/^https?:\/\/.+/i.test(targetUrl)) {
+    const validated = validateServerUrl(targetUrl);
+    if (!validated.url) {
       setShowServerUrl(true);
-      setUrlError("Enter a valid http:// or https:// Server URL.");
-      pushToast("Enter a valid Server URL", "error");
+      setUrlError(validated.error || "Enter a valid https:// Server URL.");
+      pushToast(validated.error || "Enter a valid Server URL", "error");
       return;
     }
 
@@ -114,7 +115,7 @@ export default function LoginScreen() {
   }
 
   return (
-    <SafeAreaView style={[styles.safe, { backgroundColor: colors.grouped }]}>
+    <SafeAreaView style={[styles.safe, { backgroundColor: colors.background }]}>
       <KeyboardAvoidingView
         style={styles.flex}
         behavior={Platform.OS === "ios" ? "padding" : "height"}
@@ -131,8 +132,12 @@ export default function LoginScreen() {
         >
           <View style={styles.container}>
             <View style={styles.header}>
-              <Image source={require("../../../assets/icon.png")} style={styles.logo} />
-              <Text style={[type.title, styles.title, { color: colors.text }]}>Noun API</Text>
+              <Image
+                source={require("../../../assets/logo-transparent.png")}
+                style={styles.logo}
+                resizeMode="contain"
+              />
+              <Text style={[styles.title, { color: colors.text }]}>Noun API</Text>
               <Text style={[type.body, styles.subtitle, { color: colors.textSecondary }]}>
                 {setupRequired
                   ? "Create your administrator account"
@@ -140,7 +145,7 @@ export default function LoginScreen() {
               </Text>
             </View>
 
-            <Card style={styles.card}>
+            <View style={[styles.card, { backgroundColor: colors.surface }]}>
               <View style={styles.form}>
                 {showServerUrl && (
                   <Input
@@ -212,8 +217,25 @@ export default function LoginScreen() {
                   onPress={handleSubmit}
                   style={styles.submitBtn}
                 />
+
+                <Pressable
+                  onPress={() => {
+                    setShowServerUrl((prev) => !prev);
+                    setUrlError("");
+                  }}
+                  hitSlop={8}
+                  accessibilityRole="button"
+                  style={({ pressed }) => [
+                    styles.serverToggle,
+                    { opacity: pressed ? 0.6 : 1 },
+                  ]}
+                >
+                  <Text style={[styles.serverToggleText, { color: colors.textSecondary }]}>
+                    {showServerUrl ? "Hide server URL" : "Change server"}
+                  </Text>
+                </Pressable>
               </View>
-            </Card>
+            </View>
           </View>
         </ScrollView>
       </KeyboardAvoidingView>
@@ -227,7 +249,8 @@ const styles = StyleSheet.create({
   scroll: {
     flexGrow: 1,
     justifyContent: "center",
-    padding: spacing.lg,
+    paddingHorizontal: spacing.md + 4,
+    paddingVertical: spacing.lg,
   },
   scrollKeyboardOpen: {
     justifyContent: "flex-start",
@@ -244,12 +267,15 @@ const styles = StyleSheet.create({
     marginBottom: spacing.lg,
   },
   logo: {
-    width: 48,
-    height: 48,
-    borderRadius: 12,
+    width: 52,
+    height: 52,
     marginBottom: spacing.sm + 2,
   },
   title: {
+    fontFamily: fonts.semiBold,
+    fontSize: 30,
+    lineHeight: 36,
+    letterSpacing: -0.8,
     textAlign: "center",
   },
   subtitle: {
@@ -257,6 +283,7 @@ const styles = StyleSheet.create({
     textAlign: "center",
   },
   card: {
+    borderRadius: radius.card,
     padding: spacing.lg,
   },
   form: {
@@ -264,5 +291,13 @@ const styles = StyleSheet.create({
   },
   submitBtn: {
     marginTop: spacing.xs,
+  },
+  serverToggle: {
+    alignSelf: "center",
+    paddingVertical: 4,
+  },
+  serverToggleText: {
+    fontFamily: fonts.medium,
+    fontSize: 13,
   },
 });

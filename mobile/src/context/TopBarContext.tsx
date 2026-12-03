@@ -18,6 +18,10 @@ export interface TopBarConfig {
   showBack?: boolean;
   onBack?: () => void;
   actions?: TopBarAction[];
+  minimal?: boolean;
+  statusLabel?: string;
+  statusColor?: string;
+  onStatusPress?: () => void;
 }
 
 interface TopBarContextValue {

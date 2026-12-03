@@ -1,0 +1,36 @@
+export function formatCompact(n: number): string {
+  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
+  if (n >= 1_000) return `${(n / 1_000).toFixed(1)}K`;
+  return n.toLocaleString();
+}
+
+export function formatAdapter(adapter: string): string {
+  if (adapter === "gemini") return "Google Gemini";
+  if (adapter === "nvidia_nim") return "NVIDIA NIM";
+  return adapter.replace(/_/g, " ");
+}
+
+export function formatStrategy(strategy: string): string {
+  if (strategy === "round_robin") return "Round Robin";
+  if (strategy === "least_used") return "Least Used";
+  if (strategy === "priority") return "Priority";
+  return strategy.replace(/_/g, " ");
+}
+
+export function formatPayloadForDisplay(payload: Record<string, unknown>): string {
+  return JSON.stringify(
+    payload,
+    (_key, value) => {
+      if (
+        typeof value === "string" &&
+        value.startsWith("data:") &&
+        value.includes(";base64,") &&
+        value.length > 160
+      ) {
+        return `${value.slice(0, 64)}... [base64 omitted, ${value.length} chars]`;
+      }
+      return value;
+    },
+    2
+  );
+}

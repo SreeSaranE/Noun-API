@@ -13,6 +13,7 @@ from app.providers.base import (
     NormalizedUsage,
     ProviderError,
     StreamChunk,
+    UpstreamModelInfo,
     parse_retry_after,
 )
 
@@ -308,3 +309,52 @@ class GeminiAdapter(BaseProviderAdapter):
             return True, "Key is valid", None
         err = self.classify_error(resp.status_code, resp.text, resp.headers)
         return False, err.message, err.category
+
+    async def list_models(
+        self,
+        client: httpx.AsyncClient,
+        base_url: str,
+        api_key: str,
+    ) -> list[UpstreamModelInfo]:
+        models: list[UpstreamModelInfo] = []
+        seen: set[str] = set()
+        page_token: str | None = None
+        base = base_url.rstrip("/")
+
+        for _ in range(3):
+            url = f"{base}/models?pageSize=100"
+            if page_token:
+                url = f"{url}&pageToken={page_token}"
+            resp = await client.get(url, headers=self._headers(api_key))
+            if resp.status_code >= 400:
+                raise self.classify_error(resp.status_code, resp.text, resp.headers)
+
+            data = resp.json()
+            for item in data.get("models") or []:
+                if not isinstance(item, dict):
+                    continue
+                methods = item.get("supportedGenerationMethods") or []
+                if "generateContent" not in methods:
+                    continue
+                raw_name = str(item.get("name") or "")
+                model_id = raw_name.removeprefix("models/").strip()
+                if not model_id or model_id in seen:
+                    continue
+                seen.add(model_id)
+                display_name = item.get("displayName")
+                raw_limit = item.get("inputTokenLimit")
+                context_limit = int(raw_limit) if isinstance(raw_limit, int) and raw_limit > 0 else None
+                models.append(
+                    UpstreamModelInfo(
+                        id=model_id,
+                        display_name=str(display_name) if display_name else None,
+                        context_limit=context_limit,
+                    )
+                )
+
+            page_token = data.get("nextPageToken")
+            if not page_token:
+                break
+
+        models.sort(key=lambda m: m.id)
+        return models

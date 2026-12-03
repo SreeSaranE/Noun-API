@@ -12,9 +12,12 @@ from app.core.security import get_current_admin
 from app.core.url_safety import validate_provider_base_url
 from app.db.models import Provider, ProviderKey, User
 from app.db.session import get_db
+from app.gateway.cache import TTLCache, is_cache_hit
+from app.providers.base import ProviderError
 from app.providers.registry import get_provider_adapter, list_supported_adapters
 
 router = APIRouter(prefix="/api/admin", tags=["admin-providers"])
+_available_models_cache: TTLCache[list["UpstreamModelResponse"]] = TTLCache(default_ttl=300.0)
 
 StrategyType = Literal[
     "round_robin",
@@ -124,6 +127,12 @@ class KeyTestResponse(BaseModel):
     valid: bool
     message: str
     status: str
+
+
+class UpstreamModelResponse(BaseModel):
+    id: str
+    display_name: str | None = None
+    context_limit: int | None = None
 
 
 def _provider_to_response(p: Provider) -> ProviderResponse:
@@ -400,3 +409,66 @@ async def delete_provider_key(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Provider key not found")
     await db.delete(key)
     await db.commit()
+
+
+@router.get("/providers/{provider_id}/available-models", response_model=list[UpstreamModelResponse])
+async def list_available_provider_models(
+    provider_id: str,
+    refresh: bool = False,
+    _: User = Depends(get_current_admin),
+    db: AsyncSession = Depends(get_db),
+) -> list[UpstreamModelResponse]:
+    provider = await db.get(Provider, provider_id)
+    if provider is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Provider not found")
+
+    if not refresh:
+        cached = _available_models_cache.get(provider_id)
+        if is_cache_hit(cached):
+            return cached
+
+    try:
+        safe_base_url = validate_provider_base_url(provider.base_url)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+
+    keys_res = await db.execute(
+        select(ProviderKey)
+        .where(ProviderKey.provider_id == provider_id)
+        .order_by(ProviderKey.priority.asc(), ProviderKey.created_at.asc())
+    )
+    all_keys = keys_res.scalars().all()
+    if not all_keys:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Add an upstream API key for this provider first",
+        )
+
+    chosen_key = next((k for k in all_keys if k.status == "active"), all_keys[0])
+    adapter = get_provider_adapter(provider.adapter_type)
+    raw_key = decrypt_api_key(chosen_key.encrypted_key)
+
+    async with httpx.AsyncClient(timeout=15.0, follow_redirects=False) as client:
+        try:
+            items = await adapter.list_models(client, safe_base_url, raw_key)
+        except ProviderError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_502_BAD_GATEWAY,
+                detail=exc.message,
+            ) from exc
+        except httpx.HTTPError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_502_BAD_GATEWAY,
+                detail=f"Failed to fetch upstream models: {type(exc).__name__}",
+            ) from exc
+
+    result = [
+        UpstreamModelResponse(
+            id=item.id,
+            display_name=item.display_name,
+            context_limit=item.context_limit,
+        )
+        for item in items
+    ]
+    _available_models_cache.set(provider_id, result)
+    return result

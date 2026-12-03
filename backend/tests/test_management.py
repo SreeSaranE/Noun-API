@@ -39,13 +39,17 @@ async def test_applications_models_and_routing_crud(client: AsyncClient):
     assert app_data["generated_api_key"].startswith("am_")
     first_key_id = app_data["keys"][0]["id"]
 
-    # Revoke key
-    rev_res = await client.post(
-        f"/api/admin/applications/{app_id}/keys/{first_key_id}/revoke",
+    # Delete key
+    del_res = await client.delete(
+        f"/api/admin/applications/{app_id}/keys/{first_key_id}",
         headers=headers,
     )
-    assert rev_res.status_code == 200
-    assert rev_res.json()["is_active"] is False
+    assert del_res.status_code == 204
+
+    list_res = await client.get("/api/admin/applications", headers=headers)
+    assert list_res.status_code == 200
+    remaining = next(a for a in list_res.json() if a["id"] == app_id)["keys"]
+    assert all(k["id"] != first_key_id for k in remaining)
 
     # Create model alias
     m_res = await client.post(

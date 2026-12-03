@@ -1,8 +1,8 @@
 import React from "react";
-import { Pressable, StyleSheet, Text } from "react-native";
+import { Pressable, StyleSheet, Text, View } from "react-native";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import { useTheme } from "../../theme/ThemeContext";
-import { radius, spacing, type } from "../../theme/tokens";
+import { fonts, radius, spacing } from "../../theme/tokens";
 
 export interface SidebarRowProps {
   icon: keyof typeof Ionicons.glyphMap;
@@ -33,20 +33,25 @@ export const SidebarRow: React.FC<SidebarRowProps> = ({
     >
       <Ionicons
         name={icon}
-        size={20}
-        color={active ? colors.accent : colors.textSecondary}
+        size={19}
+        color={active ? colors.text : colors.textSecondary}
         style={styles.rowIcon}
       />
       <Text
         style={[
-          type.label,
           styles.rowLabel,
-          { color: active ? colors.accent : colors.text },
+          {
+            color: active ? colors.text : colors.textSecondary,
+            fontFamily: active ? fonts.semiBold : fonts.medium,
+          },
         ]}
         numberOfLines={1}
       >
         {label}
       </Text>
+      {active ? (
+        <View style={[styles.activeDot, { backgroundColor: colors.text }]} />
+      ) : null}
     </Pressable>
   );
 };
@@ -56,20 +61,27 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     minHeight: 44,
-    paddingHorizontal: spacing.md,
-    marginHorizontal: spacing.sm,
+    paddingHorizontal: spacing.md - 2,
+    marginHorizontal: spacing.sm + 4,
     marginVertical: 2,
-    borderRadius: radius.sm,
+    borderRadius: radius.md,
   },
   pressedRow: {
     opacity: 0.65,
   },
   rowIcon: {
-    width: 24,
-    marginRight: spacing.sm + 2,
+    width: 22,
+    marginRight: spacing.sm + 4,
     textAlign: "center",
   },
   rowLabel: {
     flex: 1,
+    fontSize: 15,
+    letterSpacing: -0.1,
+  },
+  activeDot: {
+    width: 6,
+    height: 6,
+    borderRadius: 3,
   },
 });

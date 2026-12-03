@@ -1,18 +1,23 @@
 import React, { useCallback, useEffect, useState } from "react";
 import {
+  ActivityIndicator,
+  KeyboardAvoidingView,
   Modal,
+  Platform,
   Pressable,
   RefreshControl,
   ScrollView,
   StyleSheet,
+  Switch,
   Text,
   View,
 } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useLocalSearchParams, useRouter } from "expo-router";
+import { cachedApiRequest, invalidateApiCache } from "../../../api/cache";
 import { apiRequest } from "../../../api/client";
 import { ProviderItem, ProviderKeyItem } from "../../../api/types";
 import { Button } from "../../../components/ui/Button";
-import { Card, SectionLabel } from "../../../components/ui/Card";
 import { EmptyState } from "../../../components/ui/EmptyState";
 import { Input } from "../../../components/ui/Input";
 import { SkeletonListCard } from "../../../components/ui/Skeleton";
@@ -20,13 +25,20 @@ import { StatusBadge } from "../../../components/ui/StatusBadge";
 import { useTopBarConfig } from "../../../context/TopBarContext";
 import { useToast } from "../../../context/ToastContext";
 import { useTheme } from "../../../theme/ThemeContext";
-import { radius, spacing, type } from "../../../theme/tokens";
+import { fonts, radius, spacing, type } from "../../../theme/tokens";
 import { confirmAction } from "../../../utils/confirm";
+import { formatAdapter, formatCompact, formatStrategy } from "../../../utils/format";
+import {
+  getErrorMessage,
+  parseOptionalPositiveInt,
+  parsePositiveInt,
+} from "../../../utils/validation";
 
 export default function ProviderDetailScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const router = useRouter();
-  const { colors } = useTheme();
+  const insets = useSafeAreaInsets();
+  const { colors, scheme } = useTheme();
   const { pushToast } = useToast();
 
   const [provider, setProvider] = useState<ProviderItem | null>(null);
@@ -42,16 +54,24 @@ export default function ProviderDetailScreen() {
   const [savingKey, setSavingKey] = useState(false);
   const [busyKeyId, setBusyKeyId] = useState<string | null>(null);
 
-  const loadData = useCallback(async () => {
+  const goBack = useCallback(() => {
+    if (router.canGoBack()) {
+      router.back();
+    } else {
+      router.replace("/providers");
+    }
+  }, [router]);
+
+  const loadData = useCallback(async (force = false) => {
     try {
       const [pList, kList] = await Promise.all([
-        apiRequest<ProviderItem[]>("/api/admin/providers"),
-        apiRequest<ProviderKeyItem[]>(`/api/admin/keys?provider_id=${id}`),
+        cachedApiRequest<ProviderItem[]>("/api/admin/providers", { force }),
+        cachedApiRequest<ProviderKeyItem[]>(`/api/admin/keys?provider_id=${id}`, { force }),
       ]);
       setProvider(pList.find((p) => p.id === id) || null);
       setKeys(kList);
-    } catch (err: any) {
-      pushToast(err.message || "Failed to load provider", "error");
+    } catch (err: unknown) {
+      pushToast(getErrorMessage(err, "Failed to load provider"), "error");
     } finally {
       setLoading(false);
     }
@@ -63,13 +83,39 @@ export default function ProviderDetailScreen() {
 
   const onRefresh = async () => {
     setRefreshing(true);
-    await loadData();
+    await loadData(true);
     setRefreshing(false);
   };
+
+  async function toggleEnabled(next: boolean) {
+    if (!provider) return;
+    const prevEnabled = provider.is_enabled;
+    setProvider((prev) => (prev ? { ...prev, is_enabled: next } : prev));
+    try {
+      const updated = await apiRequest<ProviderItem>(
+        `/api/admin/providers/${provider.id}`,
+        {
+          method: "PATCH",
+          body: JSON.stringify({ is_enabled: next }),
+        }
+      );
+      setProvider(updated);
+    } catch (err: any) {
+      setProvider((prev) => (prev ? { ...prev, is_enabled: prevEnabled } : prev));
+      pushToast(err.message || "Failed to update provider", "error");
+    }
+  }
 
   async function handleAddKey() {
     if (!kLabel.trim() || !kSecret.trim()) {
       pushToast("Label and API key are required", "error");
+      return;
+    }
+    const parsedPriority = parsePositiveInt(kPriority, "Priority", 100);
+    const parsedQuota = parseOptionalPositiveInt(kQuota, "Manual Quota Limit");
+    const validationErr = parsedPriority.error || parsedQuota.error;
+    if (validationErr) {
+      pushToast(validationErr, "error");
       return;
     }
     setSavingKey(true);
@@ -79,8 +125,8 @@ export default function ProviderDetailScreen() {
         body: JSON.stringify({
           label: kLabel.trim(),
           api_key: kSecret.trim(),
-          priority: kPriority ? Number(kPriority) : 100,
-          manual_quota_limit: kQuota ? Number(kQuota) : null,
+          priority: parsedPriority.value,
+          manual_quota_limit: parsedQuota.value,
         }),
       });
       setKLabel("");
@@ -89,9 +135,10 @@ export default function ProviderDetailScreen() {
       setKQuota("");
       setAddOpen(false);
       pushToast("Upstream key encrypted & saved", "success");
-      loadData();
-    } catch (err: any) {
-      pushToast(err.message || "Failed to add key", "error");
+      invalidateApiCache("/api/admin/keys");
+      loadData(true);
+    } catch (err: unknown) {
+      pushToast(getErrorMessage(err, "Failed to add key"), "error");
     } finally {
       setSavingKey(false);
     }
@@ -131,7 +178,7 @@ export default function ProviderDetailScreen() {
       try {
         await apiRequest(`/api/admin/keys/${key.id}`, { method: "DELETE" });
         pushToast("Key deleted", "info");
-        loadData();
+        setKeys((prev) => prev.filter((item) => item.id !== key.id));
       } catch (err: any) {
         pushToast(err.message || "Failed to delete key", "error");
       }
@@ -149,8 +196,7 @@ export default function ProviderDetailScreen() {
             method: "DELETE",
           });
           pushToast("Provider deleted", "info");
-          if (router.canGoBack()) router.back();
-          else router.replace("/providers");
+          goBack();
         } catch (err: any) {
           pushToast(err.message || "Failed to delete provider", "error");
         }
@@ -161,35 +207,32 @@ export default function ProviderDetailScreen() {
   useTopBarConfig(
     () => ({
       title: provider?.name || "Provider",
-      subtitle: provider
-        ? `${provider.adapter_type} · ${provider.key_selection_strategy}`
-        : undefined,
+      minimal: true,
       showBack: true,
-      actions: [
-        {
-          key: "add-key",
-          label: "Add Key",
-          onPress: () => setAddOpen(true),
-        },
-        ...(provider
-          ? [
-              {
-                key: "delete-provider",
-                icon: "trash-outline" as const,
-                tone: "danger" as const,
-                accessibilityLabel: "Delete provider",
-                onPress: confirmDeleteProvider,
-              },
-            ]
-          : []),
-      ],
+      onBack: goBack,
+      actions: provider
+        ? [
+            {
+              key: "delete-provider",
+              icon: "trash-outline" as const,
+              tone: "danger" as const,
+              accessibilityLabel: "Delete provider",
+              onPress: confirmDeleteProvider,
+            },
+          ]
+        : [],
     }),
-    [provider]
+    [provider, goBack]
   );
 
-  return (
-    <View style={[styles.safe, { backgroundColor: colors.grouped }]}>
+  const tileBg = colors.surface;
+  const fillBg = colors.quotaFill;
 
+  const totalRequests = keys.reduce((sum, k) => sum + k.total_requests, 0);
+  const totalTokens = keys.reduce((sum, k) => sum + k.estimated_tokens, 0);
+
+  return (
+    <View style={[styles.safe, { backgroundColor: colors.background }]}>
       {loading && !provider ? (
         <View style={styles.scroll}>
           <SkeletonListCard rows={4} />
@@ -198,7 +241,7 @@ export default function ProviderDetailScreen() {
         <EmptyState
           title="Provider not found"
           actionLabel="Go Back"
-          onAction={() => (router.canGoBack() ? router.back() : router.replace("/providers"))}
+          onAction={goBack}
         />
       ) : (
         <ScrollView
@@ -212,17 +255,112 @@ export default function ProviderDetailScreen() {
             />
           }
         >
-          <Card style={styles.summaryCard}>
-            <View style={styles.summaryTop}>
-              <Text style={[type.rowTitle, { color: colors.text }]}>Status</Text>
-              <StatusBadge status={provider.health_status} />
-            </View>
-            <Text style={[type.caption, { color: colors.textSecondary, marginTop: 6 }]}>
-              Base URL: {provider.base_url}
+          {/* Hero Header */}
+          <View style={styles.heroHeader}>
+            <Text style={[styles.heroTitle, { color: colors.text }]}>
+              {provider.name}
             </Text>
-          </Card>
+            <Text style={[styles.heroSub, { color: colors.textSecondary }]}>
+              {formatAdapter(provider.adapter_type)} ·{" "}
+              {formatStrategy(provider.key_selection_strategy)}
+            </Text>
+          </View>
 
-          <SectionLabel>Upstream Keys</SectionLabel>
+          {/* 2-Column Bento Metrics */}
+          <View style={styles.bentoRow}>
+            <View style={[styles.bentoTile, { backgroundColor: tileBg }]}>
+              <Text style={[styles.tileTitle, { color: colors.text }]}>
+                Requests.
+              </Text>
+              <Text
+                style={[styles.bentoValue, { color: colors.text }]}
+                numberOfLines={1}
+                adjustsFontSizeToFit
+              >
+                {formatCompact(totalRequests)}
+              </Text>
+            </View>
+
+            <View style={[styles.bentoTile, { backgroundColor: tileBg }]}>
+              <Text style={[styles.tileTitle, { color: colors.text }]}>
+                Tokens.
+              </Text>
+              <Text
+                style={[styles.bentoValue, { color: colors.text }]}
+                numberOfLines={1}
+                adjustsFontSizeToFit
+              >
+                {formatCompact(totalTokens)}
+              </Text>
+            </View>
+          </View>
+
+          {/* Clean Status & Endpoint Card */}
+          <View
+            style={[
+              styles.statusCard,
+              { backgroundColor: colors.card, borderColor: colors.separator },
+            ]}
+          >
+            <View style={styles.statusRow}>
+              <View style={styles.statusLeft}>
+                <View style={styles.statusInline}>
+                  <View
+                    style={[
+                      styles.statusDot,
+                      {
+                        backgroundColor: !provider.is_enabled
+                          ? colors.textTertiary
+                          : provider.health_status === "healthy"
+                            ? colors.success
+                            : provider.health_status === "degraded"
+                              ? colors.warning
+                              : colors.danger,
+                      },
+                    ]}
+                  />
+                  <Text style={[styles.statusTitle, { color: colors.text }]}>
+                    {provider.is_enabled
+                      ? provider.health_status === "healthy"
+                        ? "Healthy"
+                        : provider.health_status
+                      : "Disabled"}
+                  </Text>
+                </View>
+                <Text
+                  style={[type.caption, { color: colors.textSecondary }]}
+                  numberOfLines={1}
+                >
+                  {provider.base_url}
+                </Text>
+              </View>
+              <Switch
+                value={provider.is_enabled}
+                onValueChange={toggleEnabled}
+                accessibilityLabel="Provider enabled"
+                trackColor={{ false: colors.separator, true: colors.accent }}
+              />
+            </View>
+          </View>
+
+          {/* Upstream Keys Header */}
+          <View style={styles.sectionHeader}>
+            <Text style={[styles.blockLabel, { color: colors.textTertiary }]}>
+              Upstream keys ({keys.length})
+            </Text>
+            <Pressable
+              onPress={() => setAddOpen(true)}
+              style={({ pressed }) => [
+                styles.actionPill,
+                { backgroundColor: tileBg, opacity: pressed ? 0.65 : 1 },
+              ]}
+            >
+              <Text style={[styles.actionPillText, { color: colors.text }]}>
+                + Add Key
+              </Text>
+            </Pressable>
+          </View>
+
           {keys.length === 0 ? (
             <EmptyState
               title="No keys registered"
@@ -234,44 +372,119 @@ export default function ProviderDetailScreen() {
             <View style={styles.keyList}>
               {keys.map((k) => {
                 const busy = busyKeyId === k.id;
+                const quotaRatio =
+                  k.manual_quota_limit && k.manual_quota_limit > 0
+                    ? Math.min(1, k.estimated_tokens / k.manual_quota_limit)
+                    : null;
+
                 return (
-                  <Card key={k.id} style={styles.keyCard}>
+                  <View
+                    key={k.id}
+                    style={[styles.keyCard, { backgroundColor: tileBg }]}
+                  >
                     <View style={styles.keyTop}>
-                      <View style={{ flex: 1 }}>
-                        <Text style={[type.rowTitle, { color: colors.text }]}>
+                      <View style={{ flex: 1, gap: 2 }}>
+                        <Text
+                          style={[styles.keyTitle, { color: colors.text }]}
+                          numberOfLines={1}
+                        >
                           {k.label}
                         </Text>
                         <Text style={[type.caption, { color: colors.textSecondary }]}>
-                          {k.key_hint} · {k.successful_requests}/{k.total_requests} reqs ·{" "}
-                          {k.estimated_tokens.toLocaleString()} tok
+                          {k.successful_requests}/{k.total_requests} reqs ·{" "}
+                          {formatCompact(k.estimated_tokens)}
+                          {k.manual_quota_limit
+                            ? ` / ${formatCompact(k.manual_quota_limit)}`
+                            : ""}{" "}
+                          tok
+                          {k.rate_limit_events > 0
+                            ? ` · ${k.rate_limit_events} 429s`
+                            : ""}
                         </Text>
                       </View>
-                      <StatusBadge status={k.status} />
+                      <View>
+                        <StatusBadge status={k.status} />
+                      </View>
                     </View>
 
+                    {quotaRatio !== null ? (
+                      <View
+                        style={[
+                          styles.quotaTrack,
+                          { backgroundColor: colors.card },
+                        ]}
+                      >
+                        <View
+                          style={[
+                            styles.quotaFill,
+                            {
+                              width: `${Math.max(4, Math.round(quotaRatio * 100))}%`,
+                              backgroundColor:
+                                quotaRatio > 0.85 ? colors.danger : fillBg,
+                            },
+                          ]}
+                        />
+                      </View>
+                    ) : null}
+
                     <View style={styles.keyActions}>
-                      <Button
-                        title="Test"
-                        variant="secondary"
-                        size="sm"
-                        loading={busy}
+                      <Pressable
                         onPress={() => testKey(k.id)}
-                      />
-                      <Button
-                        title="Reset"
-                        variant="secondary"
-                        size="sm"
                         disabled={busy}
-                        onPress={() => resetKey(k.id)}
-                      />
-                      <Button
-                        title="Delete"
-                        variant="ghost"
-                        size="sm"
+                        style={({ pressed }) => [
+                          styles.keyPill,
+                          {
+                            backgroundColor: colors.card,
+                            opacity: busy || pressed ? 0.6 : 1,
+                          },
+                        ]}
+                      >
+                        {busy ? (
+                          <ActivityIndicator size="small" color={colors.text} />
+                        ) : (
+                          <Text style={[styles.keyPillText, { color: colors.text }]}>
+                            Test
+                          </Text>
+                        )}
+                      </Pressable>
+
+                      {k.status !== "active" ? (
+                        <Pressable
+                          onPress={() => resetKey(k.id)}
+                          disabled={busy}
+                          style={({ pressed }) => [
+                            styles.keyPill,
+                            {
+                              backgroundColor: colors.card,
+                              opacity: busy || pressed ? 0.6 : 1,
+                            },
+                          ]}
+                        >
+                          <Text style={[styles.keyPillText, { color: colors.text }]}>
+                            Reset
+                          </Text>
+                        </Pressable>
+                      ) : null}
+
+                      <Pressable
                         onPress={() => confirmDeleteKey(k)}
-                      />
+                        disabled={busy}
+                        style={({ pressed }) => [
+                          styles.keyPill,
+                          {
+                            backgroundColor: colors.card,
+                            opacity: busy || pressed ? 0.6 : 1,
+                          },
+                        ]}
+                      >
+                        <Text
+                          style={[styles.keyPillText, { color: colors.danger }]}
+                        >
+                          Delete
+                        </Text>
+                      </Pressable>
                     </View>
-                  </Card>
+                  </View>
                 );
               })}
             </View>
@@ -279,21 +492,35 @@ export default function ProviderDetailScreen() {
         </ScrollView>
       )}
 
+      {/* Add Upstream Key Bottom Sheet */}
       <Modal
         visible={addOpen}
         transparent
         animationType="fade"
         onRequestClose={() => setAddOpen(false)}
       >
-        <Pressable style={styles.backdrop} onPress={() => setAddOpen(false)}>
+        <KeyboardAvoidingView
+          style={styles.backdrop}
+          behavior={Platform.OS === "ios" ? "padding" : "height"}
+        >
           <Pressable
+            style={styles.backdropDismiss}
+            onPress={() => setAddOpen(false)}
+          />
+          <View
             style={[
               styles.sheet,
-              { backgroundColor: colors.card, borderColor: colors.separator },
+              {
+                backgroundColor: colors.card,
+                borderColor: colors.separator,
+                paddingBottom: Math.max(insets.bottom, spacing.lg),
+              },
             ]}
-            onPress={() => {}}
           >
-            <Text style={[type.headline, { color: colors.text, marginBottom: spacing.md }]}>
+            <View
+              style={[styles.sheetHandle, { backgroundColor: colors.separator }]}
+            />
+            <Text style={[styles.sheetTitle, { color: colors.text }]}>
               Add Upstream Key
             </Text>
             <View style={styles.form}>
@@ -346,8 +573,8 @@ export default function ProviderDetailScreen() {
                 />
               </View>
             </View>
-          </Pressable>
-        </Pressable>
+          </View>
+        </KeyboardAvoidingView>
       </Modal>
     </View>
   );
@@ -355,26 +582,172 @@ export default function ProviderDetailScreen() {
 
 const styles = StyleSheet.create({
   safe: { flex: 1 },
-  center: { flex: 1, alignItems: "center", justifyContent: "center" },
-  headerActions: { flexDirection: "row", alignItems: "center", gap: spacing.sm },
-  trashBtn: { padding: 4 },
-  scroll: { padding: spacing.md, paddingBottom: spacing.xl * 2 },
-  summaryCard: { padding: spacing.md },
-  summaryTop: { flexDirection: "row", justifyContent: "space-between", alignItems: "center" },
-  keyList: { gap: spacing.sm + 4 },
-  keyCard: { padding: spacing.md, gap: spacing.sm + 4 },
-  keyTop: { flexDirection: "row", justifyContent: "space-between", alignItems: "flex-start", gap: spacing.sm },
-  keyActions: { flexDirection: "row", gap: spacing.sm },
+  scroll: {
+    paddingHorizontal: spacing.md + 4,
+    paddingTop: spacing.sm,
+    paddingBottom: spacing.xl * 2,
+  },
+  heroHeader: {
+    marginBottom: spacing.lg,
+  },
+  heroTitle: {
+    fontFamily: fonts.semiBold,
+    fontSize: 28,
+    lineHeight: 34,
+    letterSpacing: -0.7,
+  },
+  heroSub: {
+    fontFamily: fonts.regular,
+    fontSize: 14,
+    marginTop: 4,
+  },
+  bentoRow: {
+    flexDirection: "row",
+    gap: spacing.sm + 4,
+    marginBottom: spacing.md,
+  },
+  bentoTile: {
+    flex: 1,
+    borderRadius: 18,
+    padding: spacing.md,
+    minHeight: 112,
+    justifyContent: "space-between",
+  },
+  tileTitle: {
+    fontFamily: fonts.medium,
+    fontSize: 14,
+    letterSpacing: -0.1,
+  },
+  bentoValue: {
+    fontFamily: fonts.regular,
+    fontSize: 28,
+    letterSpacing: -0.8,
+    marginTop: spacing.md,
+  },
+  statusCard: {
+    borderRadius: 18,
+    borderWidth: StyleSheet.hairlineWidth,
+    padding: spacing.md,
+    marginBottom: spacing.lg,
+  },
+  statusRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: spacing.md,
+  },
+  statusLeft: {
+    flex: 1,
+    gap: 3,
+  },
+  statusInline: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+  },
+  statusDot: {
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+  },
+  statusTitle: {
+    fontFamily: fonts.semiBold,
+    fontSize: 15,
+    textTransform: "capitalize",
+  },
+  sectionHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    marginBottom: spacing.sm + 2,
+  },
+  blockLabel: {
+    fontFamily: fonts.medium,
+    fontSize: 12,
+    textTransform: "uppercase",
+    letterSpacing: 0.6,
+    marginLeft: 2,
+  },
+  actionPill: {
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: radius.md,
+  },
+  actionPillText: {
+    fontFamily: fonts.semiBold,
+    fontSize: 13,
+  },
+  keyList: {
+    gap: spacing.sm + 4,
+  },
+  keyCard: {
+    borderRadius: 18,
+    padding: spacing.md,
+    gap: spacing.sm + 4,
+  },
+  keyTop: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
+    gap: spacing.sm,
+  },
+  keyTitle: {
+    fontFamily: fonts.semiBold,
+    fontSize: 15,
+  },
+  quotaTrack: {
+    height: 6,
+    borderRadius: 3,
+    overflow: "hidden",
+  },
+  quotaFill: {
+    height: "100%",
+    borderRadius: 3,
+  },
+  keyActions: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: spacing.sm,
+  },
+  keyPill: {
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: radius.full,
+    minWidth: 56,
+    alignItems: "center",
+  },
+  keyPillText: {
+    fontFamily: fonts.semiBold,
+    fontSize: 12,
+  },
   backdrop: {
     flex: 1,
-    backgroundColor: "rgba(0, 0, 0, 0.5)",
-    justifyContent: "center",
-    padding: spacing.md,
+    backgroundColor: "rgba(0, 0, 0, 0.45)",
+    justifyContent: "flex-end",
+  },
+  backdropDismiss: {
+    flex: 1,
   },
   sheet: {
-    borderRadius: radius.card,
-    borderWidth: StyleSheet.hairlineWidth,
-    padding: spacing.lg,
+    borderTopLeftRadius: 24,
+    borderTopRightRadius: 24,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    paddingHorizontal: spacing.lg,
+    paddingTop: spacing.sm + 4,
+    paddingBottom: spacing.xl,
+  },
+  sheetHandle: {
+    width: 36,
+    height: 4,
+    borderRadius: 2,
+    alignSelf: "center",
+    marginBottom: spacing.md,
+  },
+  sheetTitle: {
+    fontFamily: fonts.semiBold,
+    fontSize: 20,
+    letterSpacing: -0.3,
+    marginBottom: spacing.md,
   },
   form: { gap: spacing.md },
   twoCol: { flexDirection: "row", gap: spacing.sm },

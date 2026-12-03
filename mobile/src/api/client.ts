@@ -1,11 +1,12 @@
 import * as SecureStore from "expo-secure-store";
 import { Platform } from "react-native";
+import { shouldAttachAuthToken, validateServerUrl } from "../utils/validation";
 
 const TOKEN_KEY = "noun_api_admin_token";
 const USER_KEY = "noun_api_admin_user";
 const SERVER_URL_KEY = "noun_api_server_url";
 export const DEFAULT_API_URL =
-  (process.env.EXPO_PUBLIC_API_URL || "https://api-manager-backend-z4lt.onrender.com").replace(
+  (process.env.EXPO_PUBLIC_API_URL || "https://api-manager-backend-y7n5.onrender.com").replace(
     /\/+$/,
     ""
   );
@@ -47,7 +48,9 @@ async function setSecureItem(key: string, value: string | null): Promise<void> {
   if (value === null) {
     await SecureStore.deleteItemAsync(key);
   } else {
-    await SecureStore.setItemAsync(key, value);
+    await SecureStore.setItemAsync(key, value, {
+      keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY,
+    });
   }
 }
 
@@ -79,8 +82,10 @@ export async function setStoredUser<T>(user: T | null): Promise<void> {
 }
 
 export async function checkServerAvailable(url?: string, timeoutMs = 8000): Promise<boolean> {
-  const target = (url || (await getStoredServerUrl())).trim().replace(/\/+$/, "");
-  if (!/^https?:\/\/.+/i.test(target)) return false;
+  const raw = (url || (await getStoredServerUrl())).trim().replace(/\/+$/, "");
+  const validated = validateServerUrl(raw);
+  if (!validated.url) return false;
+  const target = validated.url;
 
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
@@ -115,47 +120,76 @@ export async function setStoredServerUrl(url: string): Promise<string> {
 export class ApiError extends Error {
   status: number;
   isNetworkError: boolean;
-  constructor(status: number, message: string, isNetworkError = false) {
+  isAborted: boolean;
+  constructor(status: number, message: string, isNetworkError = false, isAborted = false) {
     super(message);
     this.status = status;
     this.isNetworkError = isNetworkError;
+    this.isAborted = isAborted;
   }
+}
+
+export interface ApiRequestOptions extends RequestInit {
+  auth?: boolean;
+  timeoutMs?: number;
 }
 
 export async function apiRequest<T>(
   path: string,
-  options: RequestInit = {},
+  options: ApiRequestOptions = {},
   overrideBaseUrl?: string
 ): Promise<T> {
-  const baseUrl = (overrideBaseUrl || (await getStoredServerUrl())).replace(/\/+$/, "");
-  const token = await getStoredToken();
+  const { auth = true, timeoutMs = 15000, signal: externalSignal, ...fetchOptions } = options;
+  const storedBaseUrl = await getStoredServerUrl();
+  const baseUrl = (overrideBaseUrl || storedBaseUrl).replace(/\/+$/, "");
+  const canAttachAuth = shouldAttachAuthToken(auth, storedBaseUrl, overrideBaseUrl);
+  const token = canAttachAuth ? await getStoredToken() : null;
 
-  const headers = new Headers(options.headers || {});
-  if (!headers.has("Content-Type") && options.body) {
+  const headers = new Headers(fetchOptions.headers || {});
+  if (!headers.has("Content-Type") && fetchOptions.body) {
     headers.set("Content-Type", "application/json");
   }
+  const sentAuth = Boolean(token);
   if (token) {
     headers.set("Authorization", `Bearer ${token}`);
   }
 
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 15000);
+  let timedOut = false;
+  const onExternalAbort = () => controller.abort();
+  if (externalSignal) {
+    if (externalSignal.aborted) {
+      controller.abort();
+    } else {
+      externalSignal.addEventListener("abort", onExternalAbort, { once: true });
+    }
+  }
+  const timer = setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, timeoutMs);
 
   let res: Response;
   try {
     res = await fetch(`${baseUrl}${path}`, {
-      ...options,
+      ...fetchOptions,
       headers,
       signal: controller.signal,
     });
-  } catch (err: any) {
-    const msg =
-      err?.name === "AbortError"
-        ? "Request timed out. Check server connection."
-        : "Cannot reach server. Check your network or server URL.";
+  } catch (err: unknown) {
+    if (externalSignal?.aborted && !timedOut) {
+      throw new ApiError(0, "Request cancelled", true, true);
+    }
+    const isAbort = err instanceof Error && err.name === "AbortError";
+    const msg = isAbort
+      ? "Request timed out. Check server connection."
+      : "Cannot reach server. Check your network or server URL.";
     throw new ApiError(0, msg, true);
   } finally {
     clearTimeout(timer);
+    if (externalSignal) {
+      externalSignal.removeEventListener("abort", onExternalAbort);
+    }
   }
 
   if (res.status === 204) {
@@ -171,7 +205,7 @@ export async function apiRequest<T>(
   }
 
   if (!res.ok) {
-    if (res.status === 401) {
+    if (res.status === 401 && sentAuth) {
       await setStoredToken(null);
       notifyUnauthorized();
     }

@@ -1,4 +1,4 @@
-import React, { createContext, useCallback, useContext, useEffect, useState } from "react";
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
 import {
   ApiError,
   apiRequest,
@@ -10,6 +10,7 @@ import {
   setStoredToken,
   setStoredUser,
 } from "../api/client";
+import { clearApiCache } from "../api/cache";
 import { AdminUser } from "../api/types";
 
 interface AuthContextValue {
@@ -54,7 +55,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
         const status = await apiRequest<{ setup_required: boolean }>(
           "/api/admin/auth/status",
-          {},
+          { auth: false },
           url
         );
         setSetupRequired(status.setup_required);
@@ -83,7 +84,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     setServerUrl(clean);
     const status = await apiRequest<{ setup_required: boolean }>(
       "/api/admin/auth/status",
-      {},
+      { auth: false },
       clean
     );
     setSetupRequired(status.setup_required);
@@ -95,7 +96,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     setServerUrl(clean);
     const res = await apiRequest<{ access_token: string; user: AdminUser }>(
       "/api/admin/auth/login",
-      { method: "POST", body: JSON.stringify({ email, password }) },
+      { method: "POST", auth: false, body: JSON.stringify({ email, password }) },
       clean
     );
     await setStoredToken(res.access_token);
@@ -109,7 +110,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     setServerUrl(clean);
     const res = await apiRequest<{ access_token: string; user: AdminUser }>(
       "/api/admin/auth/setup",
-      { method: "POST", body: JSON.stringify({ email, password }) },
+      { method: "POST", auth: false, body: JSON.stringify({ email, password }) },
       clean
     );
     await setStoredToken(res.access_token);
@@ -119,27 +120,27 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const logout = useCallback(async () => {
+    clearApiCache();
     await setStoredToken(null);
     await setStoredUser(null);
     setUser(null);
   }, []);
 
-  return (
-    <AuthContext.Provider
-      value={{
-        user,
-        serverUrl,
-        setupRequired,
-        loading,
-        checkServer,
-        login,
-        setup,
-        logout,
-      }}
-    >
-      {children}
-    </AuthContext.Provider>
+  const value = useMemo(
+    () => ({
+      user,
+      serverUrl,
+      setupRequired,
+      loading,
+      checkServer,
+      login,
+      setup,
+      logout,
+    }),
+    [user, serverUrl, setupRequired, loading, checkServer, login, setup, logout]
   );
+
+  return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }
 
 export function useAuth(): AuthContextValue {

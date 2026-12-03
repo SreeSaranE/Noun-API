@@ -7,9 +7,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.crypto import generate_client_api_key, hash_client_api_key
 from app.core.security import get_current_admin
-from app.db.base import utc_now
 from app.db.models import Application, ApplicationKey, RequestLog, User
 from app.db.session import get_db
+from app.gateway.cache import auth_cache
 
 router = APIRouter(prefix="/api/admin/applications", tags=["admin-applications"])
 
@@ -317,19 +317,18 @@ async def create_application_key(
     return GeneratedAppKeyResponse(key=_key_info(app_key), generated_api_key=raw_key)
 
 
-@router.post("/{application_id}/keys/{key_id}/revoke", response_model=ApplicationKeyInfo)
-async def revoke_application_key(
+@router.delete("/{application_id}/keys/{key_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_application_key(
     application_id: str,
     key_id: str,
     _: User = Depends(get_current_admin),
     db: AsyncSession = Depends(get_db),
-) -> ApplicationKeyInfo:
+) -> None:
     app_key = await db.get(ApplicationKey, key_id)
     if app_key is None or app_key.application_id != application_id:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Application key not found")
 
-    app_key.is_active = False
-    app_key.revoked_at = utc_now()
+    key_hash = app_key.key_hash
+    await db.delete(app_key)
     await db.commit()
-    await db.refresh(app_key)
-    return _key_info(app_key)
+    auth_cache.delete(key_hash)

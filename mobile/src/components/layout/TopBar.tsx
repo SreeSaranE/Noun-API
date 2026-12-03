@@ -26,14 +26,17 @@ export function TopBar() {
       }
     });
 
+  const isMinimal = Boolean(config.minimal);
+
   return (
     <View
       style={[
         styles.wrapper,
         {
           paddingTop: insets.top,
-          backgroundColor: colors.grouped,
-          borderBottomColor: colors.separator,
+          backgroundColor: isMinimal ? colors.background : colors.grouped,
+          borderBottomColor: isMinimal ? "transparent" : colors.separator,
+          borderBottomWidth: isMinimal ? 0 : StyleSheet.hairlineWidth,
         },
       ]}
     >
@@ -54,20 +57,54 @@ export function TopBar() {
             accessibilityLabel="Open menu"
             style={({ pressed }) => [styles.iconBtn, { opacity: pressed ? 0.5 : 1 }]}
           >
-            <Ionicons name="menu-outline" size={24} color={colors.text} />
+            {isMinimal ? (
+              <View style={styles.minimalMenu}>
+                <View style={[styles.minimalMenuBar, { backgroundColor: colors.text }]} />
+                <View style={[styles.minimalMenuBar, { backgroundColor: colors.text }]} />
+              </View>
+            ) : (
+              <Ionicons name="menu-outline" size={24} color={colors.text} />
+            )}
           </Pressable>
         )}
 
         <View style={styles.textCol}>
-          <Text style={[type.headline, { color: colors.text }]} numberOfLines={1}>
-            {config.title}
-          </Text>
-          {config.subtitle ? (
-            <Text style={[type.caption, { color: colors.textSecondary }]} numberOfLines={1}>
-              {config.subtitle}
-            </Text>
+          {!isMinimal ? (
+            <>
+              <Text style={[type.headline, { color: colors.text }]} numberOfLines={1}>
+                {config.title}
+              </Text>
+              {config.subtitle ? (
+                <Text style={[type.caption, { color: colors.textSecondary }]} numberOfLines={1}>
+                  {config.subtitle}
+                </Text>
+              ) : null}
+            </>
           ) : null}
         </View>
+
+        {isMinimal && config.statusLabel ? (
+          <Pressable
+            onPress={config.onStatusPress}
+            disabled={!config.onStatusPress}
+            accessibilityRole={config.onStatusPress ? "button" : "text"}
+            accessibilityLabel={`Gateway status: ${config.statusLabel}`}
+            style={({ pressed }) => [
+              styles.statusPill,
+              { opacity: pressed && config.onStatusPress ? 0.6 : 1 },
+            ]}
+          >
+            <View
+              style={[
+                styles.statusDot,
+                { backgroundColor: config.statusColor || colors.success },
+              ]}
+            />
+            <Text style={[styles.statusText, { color: colors.text }]}>
+              {config.statusLabel}
+            </Text>
+          </Pressable>
+        ) : null}
 
         {config.actions && config.actions.length > 0 ? (
           <View style={styles.actions}>
@@ -139,5 +176,31 @@ const styles = StyleSheet.create({
     padding: spacing.xs,
     alignItems: "center",
     justifyContent: "center",
+  },
+  minimalMenu: {
+    width: 20,
+    gap: 5,
+    justifyContent: "center",
+  },
+  minimalMenuBar: {
+    height: 1.75,
+    width: 18,
+    borderRadius: 1,
+  },
+  statusPill: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 7,
+    paddingVertical: 6,
+    paddingHorizontal: 4,
+  },
+  statusDot: {
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+  },
+  statusText: {
+    fontSize: 13,
+    fontWeight: "500",
   },
 });

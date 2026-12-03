@@ -1,10 +1,10 @@
 import React, { useEffect, useRef } from "react";
 import { Animated, DimensionValue, StyleSheet, Text, View } from "react-native";
 import Ionicons from "@expo/vector-icons/Ionicons";
+import { useReduceMotion } from "../../hooks/useReduceMotion";
 import { useTheme } from "../../theme/ThemeContext";
 import { radius, spacing, type } from "../../theme/tokens";
 import { Button } from "./Button";
-import { Card } from "./Card";
 
 interface SkeletonBoxProps {
   width?: DimensionValue;
@@ -20,9 +20,15 @@ export function SkeletonBox({
   style,
 }: SkeletonBoxProps) {
   const { colors } = useTheme();
-  const opacity = useRef(new Animated.Value(0.45)).current;
+  const reduceMotion = useReduceMotion();
+  const opacity = useRef(new Animated.Value(0.65)).current;
 
   useEffect(() => {
+    if (reduceMotion) {
+      opacity.setValue(0.65);
+      return;
+    }
+    opacity.setValue(0.45);
     const anim = Animated.loop(
       Animated.sequence([
         Animated.timing(opacity, {
@@ -39,7 +45,7 @@ export function SkeletonBox({
     );
     anim.start();
     return () => anim.stop();
-  }, [opacity]);
+  }, [opacity, reduceMotion]);
 
   return (
     <Animated.View
@@ -58,10 +64,20 @@ export function SkeletonBox({
 }
 
 export function SkeletonListCard({ rows = 3 }: { rows?: number }) {
+  const { colors } = useTheme();
   return (
-    <Card divided>
+    <View style={[styles.flatCard, { backgroundColor: colors.surface }]}>
       {Array.from({ length: rows }).map((_, idx) => (
-        <View key={idx} style={styles.listRow}>
+        <View
+          key={idx}
+          style={[
+            styles.listRow,
+            idx > 0 && {
+              borderTopWidth: StyleSheet.hairlineWidth,
+              borderTopColor: colors.separator,
+            },
+          ]}
+        >
           <View style={styles.listTextCol}>
             <SkeletonBox width="55%" height={15} />
             <SkeletonBox width="75%" height={12} />
@@ -69,7 +85,7 @@ export function SkeletonListCard({ rows = 3 }: { rows?: number }) {
           <SkeletonBox width={52} height={22} borderRadius={radius.full} />
         </View>
       ))}
-    </Card>
+    </View>
   );
 }
 
@@ -83,17 +99,26 @@ export function SectionError({
   const { colors } = useTheme();
 
   return (
-    <Card style={styles.errorCard}>
+    <View
+      style={[
+        styles.errorCard,
+        { backgroundColor: colors.surface },
+      ]}
+    >
       <View style={styles.errorRow}>
         <Ionicons name="alert-circle-outline" size={18} color={colors.danger} />
         <Text style={[type.caption, { color: colors.danger, flex: 1 }]}>{message}</Text>
         {onRetry ? <Button title="Retry" variant="secondary" size="sm" onPress={onRetry} /> : null}
       </View>
-    </Card>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
+  flatCard: {
+    borderRadius: radius.card,
+    overflow: "hidden",
+  },
   listRow: {
     flexDirection: "row",
     alignItems: "center",
@@ -106,6 +131,7 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   errorCard: {
+    borderRadius: radius.card,
     padding: spacing.md,
     marginBottom: spacing.sm,
   },

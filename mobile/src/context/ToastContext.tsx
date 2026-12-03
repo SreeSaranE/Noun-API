@@ -1,4 +1,4 @@
-import React, { createContext, useCallback, useContext, useState } from "react";
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useTheme } from "../theme/ThemeContext";
@@ -20,24 +20,37 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
   const { colors } = useTheme();
   const insets = useSafeAreaInsets();
   const [toasts, setToasts] = useState<ToastItem[]>([]);
+  const timersRef = useRef<Set<ReturnType<typeof setTimeout>>>(new Set());
+
+  useEffect(() => {
+    const timers = timersRef.current;
+    return () => {
+      timers.forEach((timer) => clearTimeout(timer));
+      timers.clear();
+    };
+  }, []);
 
   const pushToast = useCallback(
     (message: string, tone: "success" | "error" | "info" = "info") => {
       const id = Date.now() + Math.random();
       setToasts((prev) => [...prev.slice(-2), { id, message, tone }]);
-      setTimeout(() => {
+      const timer = setTimeout(() => {
+        timersRef.current.delete(timer);
         setToasts((prev) => prev.filter((t) => t.id !== id));
       }, 3200);
+      timersRef.current.add(timer);
     },
     []
   );
 
+  const value = useMemo(() => ({ pushToast }), [pushToast]);
+
   return (
-    <ToastContext.Provider value={{ pushToast }}>
+    <ToastContext.Provider value={value}>
       {children}
       <View
         pointerEvents="none"
-        style={[styles.container, { bottom: Math.max(insets.bottom, spacing.md) + 56 }]}
+        style={[styles.container, { bottom: Math.max(insets.bottom, spacing.md) }]}
       >
         {toasts.map((t) => {
           const borderColor =

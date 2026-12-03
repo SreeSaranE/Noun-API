@@ -1,6 +1,6 @@
 export const DEFAULT_BACKEND_URL =
   import.meta.env.VITE_API_BASE_URL?.replace(/\/$/, "") ||
-  "https://api-manager-backend-z4lt.onrender.com";
+  "https://api-manager-backend-y7n5.onrender.com";
 
 const BACKEND_URL_STORAGE_KEY = "noun_api_backend_url";
 const TOKEN_STORAGE_KEY = "api_manager_admin_token";
