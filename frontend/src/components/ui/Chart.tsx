@@ -21,12 +21,14 @@ function useChart() {
 
 interface ChartContainerProps extends React.HTMLAttributes<HTMLDivElement> {
   config: ChartConfig;
+  ariaLabel?: string;
   children: React.ReactElement;
 }
 
 export function ChartContainer({
   id,
   config,
+  ariaLabel,
   className = "",
   children,
   ...props
@@ -48,6 +50,8 @@ export function ChartContainer({
     <ChartContext.Provider value={{ config }}>
       <div
         data-chart={chartId}
+        role={ariaLabel ? "img" : undefined}
+        aria-label={ariaLabel}
         style={colorVars as React.CSSProperties}
         className={`flex w-full justify-center text-[12px] [&_.recharts-cartesian-axis-tick_text]:fill-[var(--text-secondary)] [&_.recharts-cartesian-grid_line[stroke='#ccc']]:stroke-[var(--separator)] [&_.recharts-curve.recharts-tooltip-cursor]:stroke-[var(--separator)] [&_.recharts-rectangle.recharts-tooltip-cursor]:fill-[var(--surface)] [&_.recharts-surface]:outline-none ${className}`}
         {...props}

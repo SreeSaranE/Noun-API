@@ -3,8 +3,8 @@
 @custom-variant dark (&:where(.dark, .dark *));
 
 :root {
+  --background: #ffffff;
   --surface: #f4f4f5;
-  --grouped: #f4f4f5;
   --card: #ffffff;
   --text: #111113;
   --text-secondary: #6b6b73;
@@ -15,14 +15,18 @@
   --on-accent: #ffffff;
   --danger: #dc2626;
   --danger-hover: #b91c1c;
+  --on-danger: #ffffff;
+  --success: #059669;
+  --warning: #d97706;
+  --pill: #efeff1;
+  --quota-fill: #eab308;
   --chart-1: #2563eb;
   --chart-2: #dc2626;
-  --card-shadow: 0 1px 3px rgba(0, 0, 0, 0.06);
 }
 
 .dark {
+  --background: #0b0c10;
   --surface: #18181b;
-  --grouped: #0b0c10;
   --card: #18181b;
   --text: #f4f4f5;
   --text-secondary: #a1a1aa;
@@ -33,20 +37,24 @@
   --on-accent: #0b0c10;
   --danger: #f87171;
   --danger-hover: #ef4444;
+  --on-danger: #0b0c10;
+  --success: #34d399;
+  --warning: #fbbf24;
+  --pill: #222227;
+  --quota-fill: rgba(250, 204, 21, 0.55);
   --chart-1: #60a5fa;
   --chart-2: #f87171;
-  --card-shadow: none;
 }
 
 @layer base {
   html {
     font-family: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-    background-color: var(--grouped);
+    background-color: var(--background);
     color: var(--text);
   }
 
   body {
-    background-color: var(--grouped);
+    background-color: var(--background);
     color: var(--text);
     font-size: 15px;
     line-height: 22px;

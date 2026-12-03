@@ -1,278 +1,255 @@
-import { useEffect, useState } from "react";
-import { apiRequest } from "../api/client";
-import { StatusBadge } from "../components/StatusBadge";
+import { useEffect, useRef, useState } from "react";
+import { Link } from "react-router-dom";
+import { ChevronRight, Search, X } from "lucide-react";
+import { ApiError, apiRequest } from "../api/client";
+import type { RequestLogItem } from "../api/types";
 import { Button } from "../components/ui/Button";
 import { Card } from "../components/ui/Card";
-import { Input, Select } from "../components/ui/Input";
-import { Modal } from "../components/ui/Modal";
+import { EmptyState } from "../components/ui/EmptyState";
+import { Input } from "../components/ui/Input";
 import { PageHeader } from "../components/ui/PageHeader";
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "../components/ui/Table";
+import { SegmentedControl } from "../components/ui/SegmentedControl";
+import { SectionError, SkeletonListCard } from "../components/ui/Skeleton";
+import { StatusDot } from "../components/ui/StatusDot";
 import { useToast } from "../context/ToastContext";
+import { formatCompact } from "../utils/format";
+import { getErrorMessage } from "../utils/validation";
 
-interface LogItem {
-  id: string;
-  application_name: string | null;
-  provider_name: string | null;
-  provider_key_label: string | null;
-  model_requested: string;
-  status: string;
-  http_status: number;
-  latency_ms: number;
-  total_tokens: number;
-  retry_count: number;
-  failover_occurred: boolean;
-  created_at: string;
-}
+const PAGE_SIZE = 50;
 
-interface LogDetail extends LogItem {
-  error_type: string | null;
-  error_message: string | null;
-  request_payload: Record<string, unknown> | null;
-  response_payload: Record<string, unknown> | null;
-  attempts: {
-    id: string;
-    attempt_number: number;
-    provider_name: string | null;
-    provider_key_label: string | null;
-    http_status: number | null;
-    error_type: string | null;
-    error_detail: string | null;
-    latency_ms: number;
-  }[];
-}
+type StatusFilter = "" | "success" | "error" | "rate_limited";
 
 export function LogsPage() {
   const { pushToast } = useToast();
-  const [logs, setLogs] = useState<LogItem[]>([]);
+  const [logs, setLogs] = useState<RequestLogItem[]>([]);
   const [total, setTotal] = useState(0);
   const [offset, setOffset] = useState(0);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [reloadNonce, setReloadNonce] = useState(0);
+
   const [searchInput, setSearchInput] = useState("");
   const [search, setSearch] = useState("");
-  const [statusFilter, setStatusFilter] = useState("");
-  const [detail, setDetail] = useState<LogDetail | null>(null);
-  const pageSize = 50;
+  const [statusFilter, setStatusFilter] = useState<StatusFilter>("");
+
+  const requestIdRef = useRef(0);
+  const isFirstSearchEffectRef = useRef(true);
 
   useEffect(() => {
-    const timer = setTimeout(() => {
+    if (isFirstSearchEffectRef.current) {
+      isFirstSearchEffectRef.current = false;
+      return;
+    }
+    const timer = window.setTimeout(() => {
       setOffset(0);
-      setSearch(searchInput);
+      setSearch(searchInput.trim());
     }, 300);
-    return () => clearTimeout(timer);
+    return () => window.clearTimeout(timer);
   }, [searchInput]);
 
   useEffect(() => {
-    let cancelled = false;
+    const controller = new AbortController();
+    const currentId = ++requestIdRef.current;
+    setLoading(true);
+    setLoadError(null);
+
     const params = new URLSearchParams({
-      limit: String(pageSize),
+      limit: String(PAGE_SIZE),
       offset: String(offset),
     });
     if (search) params.set("search", search);
     if (statusFilter) params.set("status", statusFilter);
-    apiRequest<{ total: number; items: LogItem[] }>(`/api/admin/logs?${params.toString()}`)
+
+    apiRequest<{ total: number; items: RequestLogItem[] }>(
+      `/api/admin/logs?${params.toString()}`,
+      { signal: controller.signal }
+    )
       .then((res) => {
-        if (cancelled) return;
+        if (currentId !== requestIdRef.current) return;
         setLogs(res.items);
         setTotal(res.total);
       })
-      .catch((err: any) => {
-        if (!cancelled) pushToast(err.message || "Failed to load logs", "error");
+      .catch((err) => {
+        if (err instanceof ApiError && err.isAborted) return;
+        if (currentId !== requestIdRef.current) return;
+        const message = getErrorMessage(err, "Failed to load logs");
+        setLoadError(message);
+        pushToast(message, "error");
+      })
+      .finally(() => {
+        if (currentId === requestIdRef.current) {
+          setLoading(false);
+        }
       });
-    return () => {
-      cancelled = true;
-    };
-  }, [offset, pushToast, search, statusFilter]);
 
-  async function openDetail(id: string) {
-    try {
-      const res = await apiRequest<LogDetail>(`/api/admin/logs/${id}`);
-      setDetail(res);
-    } catch (err: any) {
-      pushToast(err.message, "error");
-    }
-  }
+    return () => {
+      controller.abort();
+    };
+  }, [offset, pushToast, reloadNonce, search, statusFilter]);
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-5">
       <PageHeader
-        title={`Request Logs (${total})`}
-        subtitle="Inspect gateway requests, token usage, and retry attempt traces."
+        title="Logs"
         actions={
-          <div className="flex flex-nowrap items-center gap-2">
-            <Input
-              placeholder="Search model or ID..."
-              value={searchInput}
-              onChange={(e) => setSearchInput(e.target.value)}
-              className="w-48 sm:w-56"
-            />
-            <Select
-              value={statusFilter}
-              onChange={(e) => {
-                setOffset(0);
-                setStatusFilter(e.target.value);
-              }}
-              className="w-36 shrink-0 sm:w-40"
-            >
-              <option value="">All Statuses</option>
-              <option value="success">Success</option>
-              <option value="error">Error</option>
-              <option value="rate_limited">Rate Limited</option>
-            </Select>
-          </div>
+          <span className="rounded-lg bg-[var(--pill)] px-2.5 py-1 text-[12px] font-medium text-[var(--text)] tabular-nums">
+            {formatCompact(total)} total
+          </span>
         }
       />
 
-      <Card>
-        <Table className="text-[13px]">
-          <TableHeader>
-            <TableRow className="hover:bg-transparent">
-              <TableHead>Time</TableHead>
-              <TableHead>Application</TableHead>
-              <TableHead>Provider / Key</TableHead>
-              <TableHead>Model</TableHead>
-              <TableHead>Status</TableHead>
-              <TableHead>Latency</TableHead>
-              <TableHead>Tokens</TableHead>
-              <TableHead>Failover</TableHead>
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {logs.map((l) => (
-              <TableRow
-                key={l.id}
-                onClick={() => openDetail(l.id)}
-                className="cursor-pointer"
-              >
-                <TableCell className="text-[var(--text-secondary)]">
-                  {new Date(l.created_at).toLocaleString()}
-                </TableCell>
-                <TableCell>{l.application_name || "—"}</TableCell>
-                <TableCell className="text-[var(--text-secondary)]">
-                  {l.provider_name || "—"} / {l.provider_key_label || "—"}
-                </TableCell>
-                <TableCell className="font-mono text-[12px]">
-                  {l.model_requested}
-                </TableCell>
-                <TableCell>
-                  <StatusBadge status={l.status} />
-                </TableCell>
-                <TableCell className="text-[var(--text-secondary)]">{l.latency_ms} ms</TableCell>
-                <TableCell className="text-[var(--text-secondary)]">{l.total_tokens}</TableCell>
-                <TableCell className="text-[var(--text-secondary)]">
-                  {l.failover_occurred ? `Yes (${l.retry_count})` : "No"}
-                </TableCell>
-              </TableRow>
-            ))}
-            {logs.length === 0 && (
-              <TableRow className="hover:bg-transparent">
-                <TableCell
-                  colSpan={8}
-                  className="p-8 text-center text-[var(--text-secondary)]"
+      <div className="flex flex-wrap items-center gap-3">
+        <div className="min-w-[220px] flex-1 max-w-md">
+          <Input
+            placeholder="Search model or ID..."
+            value={searchInput}
+            onChange={(e) => setSearchInput(e.target.value)}
+            rightSlot={
+              searchInput ? (
+                <button
+                  type="button"
+                  aria-label="Clear search"
+                  onClick={() => setSearchInput("")}
+                  className="rounded p-0.5 text-[var(--text-tertiary)] hover:text-[var(--text)] cursor-pointer"
                 >
-                  No request logs found.
-                </TableCell>
-              </TableRow>
-            )}
-          </TableBody>
-        </Table>
-      </Card>
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              ) : (
+                <Search className="h-3.5 w-3.5 text-[var(--text-tertiary)]" />
+              )
+            }
+          />
+        </div>
+
+        <SegmentedControl<StatusFilter>
+          ariaLabel="Filter logs by status"
+          value={statusFilter}
+          onChange={(next) => {
+            setOffset(0);
+            setStatusFilter(next);
+          }}
+          options={[
+            { value: "", label: "All" },
+            { value: "success", label: "Success" },
+            { value: "error", label: "Error" },
+            { value: "rate_limited", label: "429" },
+          ]}
+        />
+      </div>
+
+      {loadError && (
+        <SectionError
+          message={loadError}
+          onRetry={() => setReloadNonce((n) => n + 1)}
+        />
+      )}
+
+      {loading && logs.length === 0 ? (
+        <SkeletonListCard rows={6} />
+      ) : loadError && logs.length === 0 ? null : logs.length === 0 ? (
+        <EmptyState
+          title="No matching logs"
+          description="Adjust your search query or status filter, or send traffic through the gateway."
+        />
+      ) : (
+        <div
+          className={`space-y-2.5 ${
+            loading ? "opacity-70 transition-opacity" : ""
+          }`}
+        >
+          {logs.map((l) => (
+            <Link
+              key={l.id}
+              to={`/logs/${l.id}`}
+              className="block rounded-[18px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+            >
+              <Card
+                variant="surface"
+                className="space-y-1.5 p-3.5 transition hover:opacity-90"
+              >
+                <div className="flex items-center justify-between gap-3">
+                  <div className="flex min-w-0 items-center gap-2">
+                    <StatusDot status={l.status} />
+                    <span className="truncate font-mono text-[14px] font-semibold text-[var(--text)]">
+                      {l.model_requested}
+                    </span>
+                  </div>
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    <span className="rounded-[6px] bg-[var(--card)] px-2 py-0.5 font-mono text-[11px] font-medium text-[var(--text-secondary)] tabular-nums">
+                      {l.latency_ms}ms
+                    </span>
+                    <ChevronRight className="h-4 w-4 text-[var(--text-tertiary)]" />
+                  </div>
+                </div>
+
+                <div className="ml-4 flex flex-wrap items-center justify-between gap-2 text-[13px]">
+                  <span className="truncate text-[var(--text-secondary)]">
+                    {l.application_name || "Unknown app"} ·{" "}
+                    {l.provider_name || "No provider"}
+                    {l.provider_key_label ? ` (${l.provider_key_label})` : ""}
+                  </span>
+                  <span className="shrink-0 text-[12px] font-medium text-[var(--text-secondary)] tabular-nums">
+                    {formatCompact(l.total_tokens)} tok
+                  </span>
+                </div>
+
+                <div className="ml-4 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                  <span className="text-[var(--text-tertiary)]">
+                    {new Date(l.created_at).toLocaleString()}
+                  </span>
+                  <div className="flex items-center gap-2">
+                    {l.http_status >= 400 && (
+                      <span
+                        className="font-mono font-semibold"
+                        style={{
+                          color:
+                            l.http_status === 429
+                              ? "var(--warning)"
+                              : "var(--danger)",
+                        }}
+                      >
+                        HTTP {l.http_status}
+                      </span>
+                    )}
+                    {l.failover_occurred && (
+                      <span className="font-semibold text-[var(--warning)]">
+                        Failover ({l.retry_count})
+                      </span>
+                    )}
+                  </div>
+                </div>
+              </Card>
+            </Link>
+          ))}
+        </div>
+      )}
 
       {total > 0 && (
-        <div className="flex items-center justify-between text-[13px] text-[var(--text-secondary)]">
-          <span>
-            Showing {offset + 1}–{Math.min(offset + pageSize, total)} of {total}
+        <div className="flex items-center justify-between pt-1 text-[13px] text-[var(--text-secondary)]">
+          <span className="tabular-nums">
+            Showing {offset + 1}–{Math.min(offset + PAGE_SIZE, total)} of{" "}
+            {total.toLocaleString()}
           </span>
           <div className="flex gap-2">
             <Button
               variant="secondary"
               size="sm"
-              disabled={offset === 0}
-              onClick={() => setOffset((prev) => Math.max(0, prev - pageSize))}
+              disabled={offset === 0 || loading}
+              onClick={() => setOffset((prev) => Math.max(0, prev - PAGE_SIZE))}
             >
               Previous
             </Button>
             <Button
               variant="secondary"
               size="sm"
-              disabled={offset + pageSize >= total}
-              onClick={() => setOffset((prev) => prev + pageSize)}
+              disabled={offset + PAGE_SIZE >= total || loading}
+              onClick={() => setOffset((prev) => prev + PAGE_SIZE)}
             >
               Next
             </Button>
           </div>
         </div>
       )}
-
-      <Modal
-        open={Boolean(detail)}
-        onClose={() => setDetail(null)}
-        title={`Request ${detail?.id ?? ""}`}
-        maxWidth="max-w-2xl"
-      >
-        {detail && (
-          <div>
-            <div className="space-y-2 text-[13px] text-[var(--text-secondary)]">
-              <div className="flex items-center gap-2">
-                <span>Status:</span>
-                <StatusBadge status={detail.status} />
-                <span>({detail.http_status})</span>
-              </div>
-              <div>
-                Model: <code className="text-[var(--text)]">{detail.model_requested}</code>
-              </div>
-              {detail.error_message && (
-                <div className="text-[var(--danger)]">Error: {detail.error_message}</div>
-              )}
-            </div>
-            <h4 className="mt-5 text-[15px] font-semibold text-[var(--text)]">
-              Attempt History
-            </h4>
-            <div className="mt-2 space-y-2">
-              {detail.attempts.map((a) => (
-                <div
-                  key={a.id}
-                  className="rounded-xl border border-[var(--separator)] bg-[var(--surface)] p-3 text-[13px]"
-                >
-                  <div className="text-[var(--text)]">
-                    Attempt #{a.attempt_number}: {a.provider_name ?? "—"} (
-                    {a.provider_key_label ?? "—"}) — HTTP {a.http_status ?? "N/A"} ·{" "}
-                    {a.latency_ms} ms
-                  </div>
-                  {a.error_detail && (
-                    <div className="mt-1 text-[var(--danger)]">{a.error_detail}</div>
-                  )}
-                </div>
-              ))}
-            </div>
-            {detail.request_payload && (
-              <div className="mt-5">
-                <h4 className="mb-2 text-[15px] font-semibold text-[var(--text)]">
-                  Request Payload
-                </h4>
-                <pre className="max-h-60 overflow-auto rounded-xl border border-[var(--separator)] bg-[var(--surface)] p-3 font-mono text-[12px] text-[var(--text)]">
-                  {JSON.stringify(detail.request_payload, null, 2)}
-                </pre>
-              </div>
-            )}
-            {detail.response_payload && (
-              <div className="mt-5">
-                <h4 className="mb-2 text-[15px] font-semibold text-[var(--text)]">
-                  Response Payload
-                </h4>
-                <pre className="max-h-60 overflow-auto rounded-xl border border-[var(--separator)] bg-[var(--surface)] p-3 font-mono text-[12px] text-[var(--text)]">
-                  {JSON.stringify(detail.response_payload, null, 2)}
-                </pre>
-              </div>
-            )}
-          </div>
-        )}
-      </Modal>
     </div>
   );
 }

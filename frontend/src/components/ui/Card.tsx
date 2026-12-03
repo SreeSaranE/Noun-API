@@ -1,15 +1,26 @@
 import React from "react";
 
+export type CardVariant = "surface" | "bordered";
+
 interface CardProps {
   children: React.ReactNode;
+  variant?: CardVariant;
   className?: string;
 }
 
-export function Card({ children, className = "" }: CardProps) {
+const VARIANT_CLASSES: Record<CardVariant, string> = {
+  surface: "rounded-[18px] bg-[var(--surface)]",
+  bordered:
+    "rounded-[18px] border border-[var(--separator)] bg-[var(--card)]",
+};
+
+export function Card({
+  children,
+  variant = "surface",
+  className = "",
+}: CardProps) {
   return (
-    <div
-      className={`rounded-2xl border border-[var(--separator)] bg-[var(--card)] shadow-[var(--card-shadow)] ${className}`}
-    >
+    <div className={`${VARIANT_CLASSES[variant]} ${className}`}>
       {children}
     </div>
   );
