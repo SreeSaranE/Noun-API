@@ -1,5 +1,6 @@
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+  AppState,
   KeyboardAvoidingView,
   Platform,
   Pressable,
@@ -10,9 +11,11 @@ import {
   Text,
   View,
 } from "react-native";
-import { useLocalSearchParams, useRouter } from "expo-router";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 import * as Clipboard from "expo-clipboard";
 import Ionicons from "@expo/vector-icons/Ionicons";
+import { cachedApiRequest, invalidateApiCache } from "../../../api/cache";
 import { apiRequest } from "../../../api/client";
 import { ApplicationItem, ModelItem, ProviderItem } from "../../../api/types";
 import { Button } from "../../../components/ui/Button";
@@ -26,16 +29,13 @@ import { useToast } from "../../../context/ToastContext";
 import { useTheme } from "../../../theme/ThemeContext";
 import { fonts, radius, spacing, type } from "../../../theme/tokens";
 import { confirmAction } from "../../../utils/confirm";
-
-function formatCompact(n: number): string {
-  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
-  if (n >= 1_000) return `${(n / 1_000).toFixed(1)}K`;
-  return n.toLocaleString();
-}
+import { formatCompact } from "../../../utils/format";
+import { getErrorMessage, parseOptionalPositiveInt } from "../../../utils/validation";
 
 export default function AppDetailScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const router = useRouter();
+  const insets = useSafeAreaInsets();
   const { colors } = useTheme();
   const { pushToast } = useToast();
 
@@ -44,6 +44,25 @@ export default function AppDetailScreen() {
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [newKey, setNewKey] = useState<string | null>(null);
+  const [generatingKey, setGeneratingKey] = useState(false);
+
+  useFocusEffect(
+    useCallback(() => {
+      return () => {
+        setNewKey(null);
+      };
+    }, [])
+  );
+
+  useEffect(() => {
+    if (!newKey) return;
+    const sub = AppState.addEventListener("change", (state) => {
+      if (state === "background") {
+        setNewKey(null);
+      }
+    });
+    return () => sub.remove();
+  }, [newKey]);
 
   const [rpm, setRpm] = useState("");
   const [rpd, setRpd] = useState("");
@@ -79,12 +98,14 @@ export default function AppDetailScreen() {
     }
   }, [router]);
 
-  const loadApp = useCallback(async () => {
+  const loadApp = useCallback(async (forceApps = false, forceAll = false) => {
     try {
       const [list, provList, modelList] = await Promise.all([
-        apiRequest<ApplicationItem[]>("/api/admin/applications"),
-        apiRequest<ProviderItem[]>("/api/admin/providers"),
-        apiRequest<ModelItem[]>("/api/admin/models"),
+        cachedApiRequest<ApplicationItem[]>("/api/admin/applications", {
+          force: forceApps || forceAll,
+        }),
+        cachedApiRequest<ProviderItem[]>("/api/admin/providers", { force: forceAll }),
+        cachedApiRequest<ModelItem[]>("/api/admin/models", { force: forceAll }),
       ]);
       const found = list.find((a) => a.id === id) || null;
       setApp(found);
@@ -135,7 +156,8 @@ export default function AppDetailScreen() {
   }
 
   async function generateKey() {
-    if (!app) return;
+    if (!app || generatingKey) return;
+    setGeneratingKey(true);
     try {
       const res = await apiRequest<{ generated_api_key: string }>(
         `/api/admin/applications/${app.id}/keys`,
@@ -143,9 +165,12 @@ export default function AppDetailScreen() {
       );
       setNewKey(res.generated_api_key);
       pushToast("New application key generated", "success");
-      loadApp();
-    } catch (err: any) {
-      pushToast(err.message || "Failed to generate key", "error");
+      invalidateApiCache("/api/admin/applications");
+      loadApp(true);
+    } catch (err: unknown) {
+      pushToast(getErrorMessage(err, "Failed to generate key"), "error");
+    } finally {
+      setGeneratingKey(false);
     }
   }
 
@@ -160,7 +185,8 @@ export default function AppDetailScreen() {
             method: "DELETE",
           });
           pushToast("Key deleted", "info");
-          loadApp();
+          invalidateApiCache("/api/admin/applications");
+          loadApp(true);
         } catch (err: any) {
           pushToast(err.message || "Failed to delete key", "error");
         }
@@ -171,23 +197,35 @@ export default function AppDetailScreen() {
 
   async function saveLimits() {
     if (!app) return;
+    const parsedRpm = parseOptionalPositiveInt(rpm, "RPM Limit");
+    const parsedRpd = parseOptionalPositiveInt(rpd, "RPD Limit");
+    const parsedTpd = parseOptionalPositiveInt(tpd, "TPD Limit");
+    const parsedConcurrent = parseOptionalPositiveInt(concurrent, "Max Concurrent");
+    const validationErr =
+      parsedRpm.error || parsedRpd.error || parsedTpd.error || parsedConcurrent.error;
+    if (validationErr) {
+      pushToast(validationErr, "error");
+      return;
+    }
+
     setSavingLimits(true);
     try {
       await apiRequest(`/api/admin/applications/${app.id}`, {
         method: "PATCH",
         body: JSON.stringify({
-          rpm_limit: rpm ? Number(rpm) : null,
-          rpd_limit: rpd ? Number(rpd) : null,
-          tpd_limit: tpd ? Number(tpd) : null,
-          max_concurrent: concurrent ? Number(concurrent) : null,
+          rpm_limit: parsedRpm.value,
+          rpd_limit: parsedRpd.value,
+          tpd_limit: parsedTpd.value,
+          max_concurrent: parsedConcurrent.value,
           allowed_providers: allowedProviders.length > 0 ? allowedProviders : null,
           allowed_models: allowedModels.length > 0 ? allowedModels : null,
         }),
       });
       pushToast("Limits & restrictions saved", "success");
-      loadApp();
-    } catch (err: any) {
-      pushToast(err.message || "Failed to save limits", "error");
+      invalidateApiCache("/api/admin/applications");
+      loadApp(true);
+    } catch (err: unknown) {
+      pushToast(getErrorMessage(err, "Failed to save limits"), "error");
     } finally {
       setSavingLimits(false);
     }
@@ -242,37 +280,43 @@ export default function AppDetailScreen() {
   );
 
   const tileBg = colors.surface;
-  const provNameById = new Map(providers.map((p) => [p.id, p.name]));
+  const providerOptions = useMemo(
+    () =>
+      providers.map((p) => ({
+        value: p.name,
+        label: p.name,
+        subtitle: p.adapter_type,
+      })),
+    [providers]
+  );
 
-  const providerOptions = providers.map((p) => ({
-    value: p.name,
-    label: p.name,
-    subtitle: p.adapter_type,
-  }));
-
-  const seenModels = new Set<string>();
-  const modelOptions = models.reduce<
-    { value: string; label: string; subtitle?: string }[]
-  >((acc, m) => {
-    const val = m.alias || m.upstream_name;
-    if (seenModels.has(val)) return acc;
-    seenModels.add(val);
-    const pName = provNameById.get(m.provider_id);
-    acc.push({
-      value: val,
-      label: val,
-      subtitle: m.alias
-        ? `${pName ? `${pName} · ` : ""}${m.upstream_name}`
-        : pName,
-    });
-    return acc;
-  }, []);
+  const modelOptions = useMemo(() => {
+    const provNameById = new Map(providers.map((p) => [p.id, p.name]));
+    const seenModels = new Set<string>();
+    return models.reduce<{ value: string; label: string; subtitle?: string }[]>(
+      (acc, m) => {
+        const val = m.alias || m.upstream_name;
+        if (seenModels.has(val)) return acc;
+        seenModels.add(val);
+        const pName = provNameById.get(m.provider_id);
+        acc.push({
+          value: val,
+          label: val,
+          subtitle: m.alias
+            ? `${pName ? `${pName} · ` : ""}${m.upstream_name}`
+            : pName,
+        });
+        return acc;
+      },
+      []
+    );
+  }, [providers, models]);
 
   return (
     <KeyboardAvoidingView
       style={[styles.safe, { backgroundColor: colors.background }]}
       behavior={Platform.OS === "ios" ? "padding" : "height"}
-      keyboardVerticalOffset={Platform.OS === "ios" ? 90 : 80}
+      keyboardVerticalOffset={insets.top + 52}
     >
       {loading && !app ? (
         <View style={styles.scroll}>
@@ -443,13 +487,19 @@ export default function AppDetailScreen() {
             {section === "keys" ? (
               <Pressable
                 onPress={generateKey}
+                disabled={generatingKey}
+                accessibilityRole="button"
+                accessibilityState={{ disabled: generatingKey, busy: generatingKey }}
                 style={({ pressed }) => [
                   styles.actionPill,
-                  { backgroundColor: tileBg, opacity: pressed ? 0.65 : 1 },
+                  {
+                    backgroundColor: tileBg,
+                    opacity: generatingKey ? 0.45 : pressed ? 0.65 : 1,
+                  },
                 ]}
               >
                 <Text style={[styles.actionPillText, { color: colors.text }]}>
-                  + Generate
+                  {generatingKey ? "Generating..." : "+ Generate"}
                 </Text>
               </Pressable>
             ) : null}

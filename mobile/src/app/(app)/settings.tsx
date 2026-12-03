@@ -9,6 +9,7 @@ import {
   Text,
   View,
 } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { apiRequest } from "../../api/client";
 import { GlobalSettings } from "../../api/types";
 import { Button } from "../../components/ui/Button";
@@ -22,6 +23,7 @@ import { fonts, spacing, type } from "../../theme/tokens";
 import { confirmAction } from "../../utils/confirm";
 
 export default function SettingsScreen() {
+  const insets = useSafeAreaInsets();
   const { colors } = useTheme();
   const { user, serverUrl, logout } = useAuth();
   const { pushToast } = useToast();
@@ -151,7 +153,7 @@ export default function SettingsScreen() {
     <KeyboardAvoidingView
       style={[styles.safe, { backgroundColor: colors.background }]}
       behavior={Platform.OS === "ios" ? "padding" : "height"}
-      keyboardVerticalOffset={Platform.OS === "ios" ? 90 : 80}
+      keyboardVerticalOffset={insets.top + 52}
     >
       <ScrollView
         contentContainerStyle={styles.scroll}

@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
   KeyboardAvoidingView,
@@ -13,6 +13,7 @@ import {
   View,
 } from "react-native";
 import Ionicons from "@expo/vector-icons/Ionicons";
+import { cachedApiRequest, invalidateApiCache } from "../../api/cache";
 import { apiRequest } from "../../api/client";
 import { AvailableModelItem, ModelItem, ProviderItem } from "../../api/types";
 import { Button } from "../../components/ui/Button";
@@ -46,17 +47,18 @@ export default function ModelsScreen() {
   const [availableCache, setAvailableCache] = useState<
     Record<string, AvailableModelItem[]>
   >({});
+  const availableCacheRef = useRef<Record<string, AvailableModelItem[]>>({});
   const [loadingAvailable, setLoadingAvailable] = useState(false);
   const [availableError, setAvailableError] = useState<string | null>(null);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [modelSearch, setModelSearch] = useState("");
 
-  const loadData = useCallback(async () => {
+  const loadData = useCallback(async (force = false) => {
     try {
       setError(null);
       const [p, m] = await Promise.all([
-        apiRequest<ProviderItem[]>("/api/admin/providers"),
-        apiRequest<ModelItem[]>("/api/admin/models"),
+        cachedApiRequest<ProviderItem[]>("/api/admin/providers", { force }),
+        cachedApiRequest<ModelItem[]>("/api/admin/models", { force }),
       ]);
       setProviders(p);
       setModels(m);
@@ -76,14 +78,14 @@ export default function ModelsScreen() {
 
   const onRefresh = async () => {
     setRefreshing(true);
-    await loadData();
+    await loadData(true);
     setRefreshing(false);
   };
 
   const fetchAvailableModels = useCallback(
     async (pid: string, force = false) => {
       if (!pid) return;
-      if (!force && availableCache[pid]) {
+      if (!force && availableCacheRef.current[pid]) {
         setAvailableError(null);
         return;
       }
@@ -93,14 +95,15 @@ export default function ModelsScreen() {
         const list = await apiRequest<AvailableModelItem[]>(
           `/api/admin/providers/${pid}/available-models${force ? "?refresh=true" : ""}`
         );
-        setAvailableCache((prev) => ({ ...prev, [pid]: list }));
+        availableCacheRef.current = { ...availableCacheRef.current, [pid]: list };
+        setAvailableCache(availableCacheRef.current);
       } catch (err: any) {
         setAvailableError(err.message || "Could not fetch upstream models");
       } finally {
         setLoadingAvailable(false);
       }
     },
-    [availableCache]
+    []
   );
 
   useEffect(() => {
@@ -167,6 +170,7 @@ export default function ModelsScreen() {
       async () => {
         try {
           await apiRequest(`/api/admin/models/${m.id}`, { method: "DELETE" });
+          invalidateApiCache("/api/admin/models");
           pushToast("Model deleted", "info");
           setModels((prev) => prev.filter((item) => item.id !== m.id));
         } catch (err: any) {
@@ -176,7 +180,10 @@ export default function ModelsScreen() {
     );
   }
 
-  const provMap = Object.fromEntries(providers.map((p) => [p.id, p.name]));
+  const provMap = useMemo(
+    () => Object.fromEntries(providers.map((p) => [p.id, p.name])),
+    [providers]
+  );
 
   useTopBarConfig(
     () => ({
@@ -194,29 +201,48 @@ export default function ModelsScreen() {
     [providers.length]
   );
 
-  const enabledCount = models.filter((m) => m.is_enabled).length;
+  const enabledCount = useMemo(
+    () => models.filter((m) => m.is_enabled).length,
+    [models]
+  );
   const hasMixedStatus = enabledCount > 0 && enabledCount < models.length;
-  const filteredModels = models.filter((m) => {
-    if (filter === "enabled") return m.is_enabled;
-    if (filter === "disabled") return !m.is_enabled;
-    return true;
-  });
+  const filteredModels = useMemo(
+    () =>
+      models.filter((m) => {
+        if (filter === "enabled") return m.is_enabled;
+        if (filter === "disabled") return !m.is_enabled;
+        return true;
+      }),
+    [models, filter]
+  );
 
-  const pillBg = scheme === "dark" ? "#222227" : "#EFEFF1";
+  const pillBg = colors.pill;
   const tileBg = colors.surface;
 
-  const availableModels = availableCache[providerId] || [];
+  const availableModels = useMemo(
+    () => availableCache[providerId] || [],
+    [availableCache, providerId]
+  );
   const trimmedSearch = modelSearch.trim();
   const normalizedSearch = trimmedSearch.toLowerCase();
-  const filteredAvailable = normalizedSearch
-    ? availableModels.filter(
-        (m) =>
-          m.id.toLowerCase().includes(normalizedSearch) ||
-          (m.display_name || "").toLowerCase().includes(normalizedSearch)
-      )
-    : availableModels;
-  const hasExactMatch = availableModels.some(
-    (m) => m.id.toLowerCase() === normalizedSearch
+  const filteredAvailable = useMemo(
+    () =>
+      normalizedSearch
+        ? availableModels.filter(
+            (m) =>
+              m.id.toLowerCase().includes(normalizedSearch) ||
+              (m.display_name || "").toLowerCase().includes(normalizedSearch)
+          )
+        : availableModels,
+    [availableModels, normalizedSearch]
+  );
+  const visibleAvailable = useMemo(
+    () => filteredAvailable.slice(0, 50),
+    [filteredAvailable]
+  );
+  const hasExactMatch = useMemo(
+    () => availableModels.some((m) => m.id.toLowerCase() === normalizedSearch),
+    [availableModels, normalizedSearch]
   );
 
   function formatContextLimit(limit: number | null): string | null {
@@ -630,7 +656,8 @@ export default function ModelsScreen() {
                               : "No models returned. Type a model ID above."}
                           </Text>
                         ) : (
-                          filteredAvailable.map((item, idx) => {
+                          <>
+                            {visibleAvailable.map((item, idx) => {
                             const selected = upstreamName === item.id;
                             const ctxLabel = formatContextLimit(item.context_limit);
                             return (
@@ -698,7 +725,19 @@ export default function ModelsScreen() {
                                 ) : null}
                               </Pressable>
                             );
-                          })
+                          })}
+                            {filteredAvailable.length > visibleAvailable.length ? (
+                              <Text
+                                style={[
+                                  type.caption,
+                                  styles.dropdownHint,
+                                  { color: colors.textSecondary },
+                                ]}
+                              >
+                                Showing {visibleAvailable.length} of {filteredAvailable.length} models — type to filter
+                              </Text>
+                            ) : null}
+                          </>
                         )}
                       </ScrollView>
                     </View>

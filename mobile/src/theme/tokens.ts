@@ -13,8 +13,11 @@ export const palettes = {
     accent: "#2563EB",
     onAccent: "#FFFFFF",
     danger: "#DC2626",
+    onDanger: "#FFFFFF",
     success: "#059669",
     warning: "#D97706",
+    pill: "#EFEFF1",
+    quotaFill: "#FDE047",
   },
   dark: {
     background: "#0B0C10",
@@ -28,8 +31,11 @@ export const palettes = {
     accent: "#60A5FA",
     onAccent: "#0B0C10",
     danger: "#F87171",
+    onDanger: "#0B0C10",
     success: "#34D399",
     warning: "#FBBF24",
+    pill: "#222227",
+    quotaFill: "rgba(250, 204, 21, 0.24)",
   },
 } as const;
 
@@ -38,7 +44,7 @@ export type ColorScheme = "light" | "dark";
 
 export const spacing = { xs: 4, sm: 8, md: 16, lg: 24, xl: 32 } as const;
 
-export const radius = { sm: 8, md: 12, card: 16, full: 9999 } as const;
+export const radius = { sm: 8, md: 12, card: 18, full: 9999 } as const;
 
 export const fonts = {
   regular: Platform.select({

@@ -38,7 +38,7 @@ export function Button({
     variant === "primary"
       ? colors.onAccent
       : variant === "danger"
-      ? "#FFFFFF"
+      ? colors.onDanger
       : variant === "ghost"
       ? colors.textSecondary
       : colors.text;
@@ -51,6 +51,7 @@ export function Button({
       onPress={onPress}
       disabled={disabled || loading}
       accessibilityRole="button"
+      accessibilityState={{ disabled: disabled || loading, busy: loading }}
       style={({ pressed }) => [
         styles.base,
         size === "sm" ? styles.sm : styles.md,

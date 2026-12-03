@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
   KeyboardAvoidingView,
   Modal,
@@ -10,6 +10,7 @@ import {
   Text,
   View,
 } from "react-native";
+import { cachedApiRequest, invalidateApiCache } from "../../api/cache";
 import { apiRequest } from "../../api/client";
 import { ProviderItem, RoutingPolicyItem } from "../../api/types";
 import { Button } from "../../components/ui/Button";
@@ -42,12 +43,12 @@ export default function RoutingScreen() {
   const [timeoutSec, setTimeoutSec] = useState("60");
   const [saving, setSaving] = useState(false);
 
-  const loadData = useCallback(async () => {
+  const loadData = useCallback(async (force = false) => {
     try {
       setError(null);
       const [p, r] = await Promise.all([
-        apiRequest<ProviderItem[]>("/api/admin/providers"),
-        apiRequest<RoutingPolicyItem[]>("/api/admin/routing"),
+        cachedApiRequest<ProviderItem[]>("/api/admin/providers", { force }),
+        cachedApiRequest<RoutingPolicyItem[]>("/api/admin/routing", { force }),
       ]);
       setProviders(p);
       setPolicies(r);
@@ -67,7 +68,7 @@ export default function RoutingScreen() {
 
   const onRefresh = async () => {
     setRefreshing(true);
-    await loadData();
+    await loadData(true);
     setRefreshing(false);
   };
 
@@ -151,6 +152,7 @@ export default function RoutingScreen() {
           await apiRequest(`/api/admin/routing/${policy.id}`, {
             method: "DELETE",
           });
+          invalidateApiCache("/api/admin/routing");
           pushToast("Policy deleted", "info");
           setPolicies((prev) => prev.filter((item) => item.id !== policy.id));
         } catch (err: any) {
@@ -160,7 +162,10 @@ export default function RoutingScreen() {
     );
   }
 
-  const provMap = Object.fromEntries(providers.map((p) => [p.id, p.name]));
+  const provMap = useMemo(
+    () => Object.fromEntries(providers.map((p) => [p.id, p.name])),
+    [providers]
+  );
 
   useTopBarConfig(
     () => ({
@@ -178,17 +183,24 @@ export default function RoutingScreen() {
     [providers.length]
   );
 
-  const enabledCount = policies.filter((p) => p.is_enabled).length;
-  const pillBg = scheme === "dark" ? "#222227" : "#EFEFF1";
+  const enabledCount = useMemo(
+    () => policies.filter((p) => p.is_enabled).length,
+    [policies]
+  );
+  const pillBg = colors.pill;
   const tileBg = colors.surface;
 
-  const fallbackOptions = providers
-    .filter((p) => p.id !== primaryId)
-    .map((p) => ({
-      value: p.id,
-      label: p.name,
-      subtitle: p.adapter_type,
-    }));
+  const fallbackOptions = useMemo(
+    () =>
+      providers
+        .filter((p) => p.id !== primaryId)
+        .map((p) => ({
+          value: p.id,
+          label: p.name,
+          subtitle: p.adapter_type,
+        })),
+    [providers, primaryId]
+  );
 
   return (
     <View style={[styles.safe, { backgroundColor: colors.background }]}>
@@ -427,6 +439,7 @@ export default function RoutingScreen() {
                     options={fallbackOptions}
                     selected={fallbackIds}
                     onChange={setFallbackIds}
+                    inline
                   />
                 ) : null}
 

@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
   ActivityIndicator,
   Pressable,
@@ -9,7 +9,7 @@ import {
   View,
 } from "react-native";
 import Ionicons from "@expo/vector-icons/Ionicons";
-import { apiRequest } from "../../../api/client";
+import { cachedApiRequest } from "../../../api/cache";
 import {
   ApplicationItem,
   BreakdownItem,
@@ -27,6 +27,7 @@ import { useTopBarConfig } from "../../../context/TopBarContext";
 import { useToast } from "../../../context/ToastContext";
 import { useTheme } from "../../../theme/ThemeContext";
 import { fonts, radius, spacing, type } from "../../../theme/tokens";
+import { formatCompact } from "../../../utils/format";
 
 function getGreeting(): string {
   const hour = new Date().getHours();
@@ -41,12 +42,6 @@ function getDisplayName(email?: string | null): string {
   if (!local) return "Admin";
   const first = local.split(/[._-]/)[0] || local;
   return first.charAt(0).toUpperCase() + first.slice(1);
-}
-
-function formatCompact(n: number): string {
-  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
-  if (n >= 1_000) return `${(n / 1_000).toFixed(1)}K`;
-  return n.toLocaleString();
 }
 
 type BreakdownTab = "model" | "provider" | "application" | "key";
@@ -80,14 +75,14 @@ export default function OverviewScreen() {
   const [staticError, setStaticError] = useState<string | null>(null);
   const [usageError, setUsageError] = useState<string | null>(null);
 
-  const loadStatic = useCallback(async () => {
+  const loadStatic = useCallback(async (force = false) => {
     try {
       setStaticError(null);
       const [ov, provs, pKeys, appList] = await Promise.all([
-        apiRequest<OverviewStats>("/api/admin/analytics/overview"),
-        apiRequest<ProviderItem[]>("/api/admin/providers"),
-        apiRequest<ProviderKeyItem[]>("/api/admin/keys"),
-        apiRequest<ApplicationItem[]>("/api/admin/applications"),
+        cachedApiRequest<OverviewStats>("/api/admin/analytics/overview", { force }),
+        cachedApiRequest<ProviderItem[]>("/api/admin/providers", { force }),
+        cachedApiRequest<ProviderKeyItem[]>("/api/admin/keys", { force }),
+        cachedApiRequest<ApplicationItem[]>("/api/admin/applications", { force }),
       ]);
       setStats(ov);
       setProviders(provs);
@@ -102,12 +97,13 @@ export default function OverviewScreen() {
     }
   }, [pushToast]);
 
-  const loadUsage = useCallback(async () => {
+  const loadUsage = useCallback(async (force = false) => {
     try {
       setFetchingUsage(true);
       setUsageError(null);
-      const data = await apiRequest<UsageResponse>(
-        `/api/admin/analytics/usage?days=${days}`
+      const data = await cachedApiRequest<UsageResponse>(
+        `/api/admin/analytics/usage?days=${days}`,
+        { force }
       );
       setUsage(data);
     } catch (err: any) {
@@ -130,11 +126,14 @@ export default function OverviewScreen() {
 
   const onRefresh = useCallback(async () => {
     setRefreshing(true);
-    await Promise.all([loadStatic(), loadUsage()]);
+    await Promise.all([loadStatic(true), loadUsage(true)]);
     setRefreshing(false);
   }, [loadStatic, loadUsage]);
 
-  const provMap = Object.fromEntries(providers.map((p) => [p.id, p.name]));
+  const provMap = useMemo(
+    () => Object.fromEntries(providers.map((p) => [p.id, p.name])),
+    [providers]
+  );
 
   const totalRequests = stats?.total_requests ?? 0;
   const failedRequests = stats?.failed_requests ?? 0;
@@ -170,11 +169,15 @@ export default function OverviewScreen() {
       ? colors.warning
       : colors.success;
 
-  const chartData = (usage?.timeseries || []).map((pt) => ({
-    bucket: pt.bucket,
-    primary: metric === "requests" ? pt.requests : pt.tokens,
-    secondary: metric === "requests" ? pt.errors : undefined,
-  }));
+  const chartData = useMemo(
+    () =>
+      (usage?.timeseries || []).map((pt) => ({
+        bucket: pt.bucket,
+        primary: metric === "requests" ? pt.requests : pt.tokens,
+        secondary: metric === "requests" ? pt.errors : undefined,
+      })),
+    [usage, metric]
+  );
 
   useTopBarConfig(
     () => ({
@@ -190,10 +193,8 @@ export default function OverviewScreen() {
   const greeting = getGreeting();
   const displayName = getDisplayName(user?.email);
 
-  const fillBg =
-    scheme === "dark" ? "rgba(250, 204, 21, 0.24)" : "#FDE047";
-
-  const pillBg = scheme === "dark" ? "#222227" : "#EFEFF1";
+  const fillBg = colors.quotaFill;
+  const pillBg = colors.pill;
   const tileBg = colors.surface;
 
   return (
@@ -782,15 +783,6 @@ const styles = StyleSheet.create({
     fontFamily: fonts.medium,
     fontSize: 14,
     letterSpacing: -0.1,
-  },
-  tileBadge: {
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: radius.sm - 2,
-  },
-  tileBadgeText: {
-    fontFamily: fonts.medium,
-    fontSize: 11,
   },
   bentoRow: {
     flexDirection: "row",

@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
   Pressable,
   RefreshControl,
@@ -18,12 +18,9 @@ import { useTopBarConfig } from "../../../context/TopBarContext";
 import { useToast } from "../../../context/ToastContext";
 import { useTheme } from "../../../theme/ThemeContext";
 import { fonts, radius, spacing, type } from "../../../theme/tokens";
+import { formatCompact, formatPayloadForDisplay } from "../../../utils/format";
 
-function formatCompact(n: number): string {
-  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
-  if (n >= 1_000) return `${(n / 1_000).toFixed(1)}K`;
-  return n.toLocaleString();
-}
+const PAYLOAD_PREVIEW_LIMIT = 10_000;
 
 export default function LogDetailScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
@@ -33,8 +30,13 @@ export default function LogDetailScreen() {
 
   const [detail, setDetail] = useState<RequestLogDetail | null>(null);
   const [payloadTab, setPayloadTab] = useState<"request" | "response">("request");
+  const [payloadExpanded, setPayloadExpanded] = useState(false);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+
+  useEffect(() => {
+    setPayloadExpanded(false);
+  }, [payloadTab, id]);
 
   const goBack = useCallback(() => {
     if (router.canGoBack()) {
@@ -91,6 +93,14 @@ export default function LogDetailScreen() {
   const hasPayload = Boolean(detail?.request_payload || detail?.response_payload);
   const activePayload =
     payloadTab === "request" ? detail?.request_payload : detail?.response_payload;
+  const formattedPayload = useMemo(
+    () => (activePayload ? formatPayloadForDisplay(activePayload) : ""),
+    [activePayload]
+  );
+  const isTruncated = formattedPayload.length > PAYLOAD_PREVIEW_LIMIT && !payloadExpanded;
+  const displayedPayload = isTruncated
+    ? `${formattedPayload.slice(0, PAYLOAD_PREVIEW_LIMIT)}\n...`
+    : formattedPayload;
 
   return (
     <View style={[styles.safe, { backgroundColor: colors.background }]}>
@@ -383,15 +393,36 @@ export default function LogDetailScreen() {
               </View>
 
               {activePayload ? (
-                <Text
-                  selectable
-                  style={[
-                    styles.mono,
-                    { color: colors.text, backgroundColor: colors.card },
-                  ]}
-                >
-                  {JSON.stringify(activePayload, null, 2)}
-                </Text>
+                <>
+                  <Text
+                    selectable
+                    style={[
+                      styles.mono,
+                      { color: colors.text, backgroundColor: colors.card },
+                    ]}
+                  >
+                    {displayedPayload}
+                  </Text>
+                  {isTruncated ? (
+                    <Pressable
+                      onPress={() => setPayloadExpanded(true)}
+                      accessibilityRole="button"
+                      style={({ pressed }) => [
+                        styles.copyPill,
+                        {
+                          alignSelf: "flex-start",
+                          marginTop: spacing.xs,
+                          backgroundColor: colors.card,
+                          opacity: pressed ? 0.65 : 1,
+                        },
+                      ]}
+                    >
+                      <Text style={[styles.copyText, { color: colors.accent }]}>
+                        Expand full payload ({Math.ceil(formattedPayload.length / 1024)} KB)
+                      </Text>
+                    </Pressable>
+                  ) : null}
+                </>
               ) : null}
             </View>
           ) : null}
@@ -455,7 +486,7 @@ const styles = StyleSheet.create({
     letterSpacing: -0.8,
   },
   errorBox: {
-    borderRadius: 16,
+    borderRadius: radius.card,
     borderWidth: 1,
     padding: spacing.md,
     gap: 4,

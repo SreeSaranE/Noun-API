@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { LayoutChangeEvent, Pressable, StyleSheet, Text, View } from "react-native";
 import Svg, { Line, Rect } from "react-native-svg";
 import { useTheme } from "../../theme/ThemeContext";
@@ -27,7 +27,7 @@ export function MiniChart({
   const [width, setWidth] = useState(0);
   const [selectedIdx, setSelectedIdx] = useState<number | null>(null);
 
-  const bucketSignature = data.map((d) => d.bucket).join("|");
+  const bucketSignature = useMemo(() => data.map((d) => d.bucket).join("|"), [data]);
   useEffect(() => {
     setSelectedIdx(null);
   }, [bucketSignature]);
@@ -36,9 +36,9 @@ export function MiniChart({
     setWidth(e.nativeEvent.layout.width);
   };
 
-  const maxVal = Math.max(
-    1,
-    ...data.map((d) => Math.max(d.primary, d.secondary ?? 0))
+  const maxVal = useMemo(
+    () => Math.max(1, ...data.map((d) => Math.max(d.primary, d.secondary ?? 0))),
+    [data]
   );
 
   const activePoint =

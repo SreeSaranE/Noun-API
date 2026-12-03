@@ -1,6 +1,9 @@
-import React, { useCallback, useState } from "react";
+import React, { useCallback, useEffect, useState } from "react";
 import {
+  AppState,
+  KeyboardAvoidingView,
   Modal,
+  Platform,
   Pressable,
   RefreshControl,
   ScrollView,
@@ -8,9 +11,11 @@ import {
   Text,
   View,
 } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useFocusEffect, useRouter } from "expo-router";
 import * as Clipboard from "expo-clipboard";
 import Ionicons from "@expo/vector-icons/Ionicons";
+import { cachedApiRequest, invalidateApiCache } from "../../../api/cache";
 import { apiRequest } from "../../../api/client";
 import { ApplicationItem } from "../../../api/types";
 import { Button } from "../../../components/ui/Button";
@@ -21,12 +26,8 @@ import { useTopBarConfig } from "../../../context/TopBarContext";
 import { useToast } from "../../../context/ToastContext";
 import { useTheme } from "../../../theme/ThemeContext";
 import { fonts, radius, spacing, type } from "../../../theme/tokens";
-
-function formatCompact(n: number): string {
-  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
-  if (n >= 1_000) return `${(n / 1_000).toFixed(1)}K`;
-  return n.toLocaleString();
-}
+import { formatCompact } from "../../../utils/format";
+import { getErrorMessage, parseOptionalPositiveInt } from "../../../utils/validation";
 
 function summarizeLimit(app: ApplicationItem): string {
   if (app.rpm_limit !== null) return `${app.rpm_limit} RPM`;
@@ -54,13 +55,15 @@ export default function ApplicationsScreen() {
   const [rpmLimit, setRpmLimit] = useState("");
   const [creating, setCreating] = useState(false);
 
-  const loadApps = useCallback(async () => {
+  const loadApps = useCallback(async (force = false) => {
     try {
       setError(null);
-      const data = await apiRequest<ApplicationItem[]>("/api/admin/applications");
+      const data = await cachedApiRequest<ApplicationItem[]>("/api/admin/applications", {
+        force,
+      });
       setApps(data);
-    } catch (err: any) {
-      const msg = err.message || "Failed to load applications";
+    } catch (err: unknown) {
+      const msg = getErrorMessage(err, "Failed to load applications");
       setError(msg);
       pushToast(msg, "error");
     } finally {
@@ -71,18 +74,38 @@ export default function ApplicationsScreen() {
   useFocusEffect(
     useCallback(() => {
       loadApps();
+      return () => {
+        setNewSecretKey(null);
+      };
     }, [loadApps])
   );
 
+  useEffect(() => {
+    if (!newSecretKey) return;
+    const sub = AppState.addEventListener("change", (state) => {
+      if (state === "background") {
+        setNewSecretKey(null);
+      }
+    });
+    return () => sub.remove();
+  }, [newSecretKey]);
+
+  const insets = useSafeAreaInsets();
+
   const onRefresh = async () => {
     setRefreshing(true);
-    await loadApps();
+    await loadApps(true);
     setRefreshing(false);
   };
 
   async function handleCreate() {
     if (!name.trim()) {
       pushToast("Enter an application name", "error");
+      return;
+    }
+    const parsedRpm = parseOptionalPositiveInt(rpmLimit, "RPM Limit");
+    if (parsedRpm.error) {
+      pushToast(parsedRpm.error, "error");
       return;
     }
     setCreating(true);
@@ -94,7 +117,7 @@ export default function ApplicationsScreen() {
           body: JSON.stringify({
             name: name.trim(),
             description: description.trim() || null,
-            rpm_limit: rpmLimit ? Number(rpmLimit) : null,
+            rpm_limit: parsedRpm.value,
           }),
         }
       );
@@ -104,9 +127,10 @@ export default function ApplicationsScreen() {
       setRpmLimit("");
       setModalOpen(false);
       pushToast("Application created", "success");
-      loadApps();
-    } catch (err: any) {
-      pushToast(err.message || "Failed to create application", "error");
+      invalidateApiCache("/api/admin/applications");
+      loadApps(true);
+    } catch (err: unknown) {
+      pushToast(getErrorMessage(err, "Failed to create application"), "error");
     } finally {
       setCreating(false);
     }
@@ -151,7 +175,7 @@ export default function ApplicationsScreen() {
     return true;
   });
 
-  const pillBg = scheme === "dark" ? "#222227" : "#EFEFF1";
+  const pillBg = colors.pill;
   const tileBg = colors.surface;
 
   return (
@@ -357,57 +381,72 @@ export default function ApplicationsScreen() {
         animationType="fade"
         onRequestClose={() => setModalOpen(false)}
       >
-        <Pressable style={styles.backdrop} onPress={() => setModalOpen(false)}>
+        <KeyboardAvoidingView
+          style={styles.backdrop}
+          behavior={Platform.OS === "ios" ? "padding" : "height"}
+        >
           <Pressable
+            style={StyleSheet.absoluteFill}
+            onPress={() => setModalOpen(false)}
+          />
+          <View
             style={[
               styles.sheet,
-              { backgroundColor: colors.card, borderColor: colors.separator },
+              {
+                backgroundColor: colors.card,
+                borderColor: colors.separator,
+                paddingBottom: Math.max(insets.bottom, spacing.lg),
+              },
             ]}
-            onPress={() => {}}
           >
             <View
               style={[styles.sheetHandle, { backgroundColor: colors.separator }]}
             />
-            <Text style={[styles.sheetTitle, { color: colors.text }]}>
-              New Application
-            </Text>
-            <View style={styles.form}>
-              <Input
-                label="Application Name"
-                value={name}
-                onChangeText={setName}
-                placeholder="e.g. Mobile Assistant"
-              />
-              <Input
-                label="Description (optional)"
-                value={description}
-                onChangeText={setDescription}
-                placeholder="Short description"
-              />
-              <Input
-                label="RPM Limit (optional)"
-                value={rpmLimit}
-                onChangeText={setRpmLimit}
-                placeholder="Unlimited"
-                keyboardType="numeric"
-              />
-              <View style={styles.sheetActions}>
-                <Button
-                  title="Cancel"
-                  variant="secondary"
-                  size="sm"
-                  onPress={() => setModalOpen(false)}
+            <ScrollView
+              showsVerticalScrollIndicator={false}
+              keyboardShouldPersistTaps="handled"
+            >
+              <Text style={[styles.sheetTitle, { color: colors.text }]}>
+                New Application
+              </Text>
+              <View style={styles.form}>
+                <Input
+                  label="Application Name"
+                  value={name}
+                  onChangeText={setName}
+                  placeholder="e.g. Mobile Assistant"
                 />
-                <Button
-                  title="Create"
-                  size="sm"
-                  loading={creating}
-                  onPress={handleCreate}
+                <Input
+                  label="Description (optional)"
+                  value={description}
+                  onChangeText={setDescription}
+                  placeholder="Short description"
                 />
+                <Input
+                  label="RPM Limit (optional)"
+                  value={rpmLimit}
+                  onChangeText={setRpmLimit}
+                  placeholder="Unlimited"
+                  keyboardType="numeric"
+                />
+                <View style={styles.sheetActions}>
+                  <Button
+                    title="Cancel"
+                    variant="secondary"
+                    size="sm"
+                    onPress={() => setModalOpen(false)}
+                  />
+                  <Button
+                    title="Create"
+                    size="sm"
+                    loading={creating}
+                    onPress={handleCreate}
+                  />
+                </View>
               </View>
-            </View>
-          </Pressable>
-        </Pressable>
+            </ScrollView>
+          </View>
+        </KeyboardAvoidingView>
       </Modal>
     </View>
   );

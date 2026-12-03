@@ -12,7 +12,7 @@ export default function TabsGroupLayout() {
     <Stack
       screenOptions={{
         headerShown: false,
-        contentStyle: { backgroundColor: colors.grouped },
+        contentStyle: { backgroundColor: colors.background },
       }}
     />
   );

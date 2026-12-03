@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   ActivityIndicator,
   FlatList,
@@ -11,14 +11,16 @@ import {
 } from "react-native";
 import { useRouter } from "expo-router";
 import Ionicons from "@expo/vector-icons/Ionicons";
-import { apiRequest } from "../../../api/client";
+import { ApiError, apiRequest } from "../../../api/client";
 import { RequestLogItem } from "../../../api/types";
+import { getErrorMessage } from "../../../utils/validation";
 import { EmptyState } from "../../../components/ui/EmptyState";
 import { SectionError, SkeletonListCard } from "../../../components/ui/Skeleton";
 import { useTopBarConfig } from "../../../context/TopBarContext";
 import { useToast } from "../../../context/ToastContext";
 import { useTheme } from "../../../theme/ThemeContext";
 import { fonts, radius, spacing, type } from "../../../theme/tokens";
+import { formatCompact } from "../../../utils/format";
 
 const PAGE_SIZE = 30;
 
@@ -28,12 +30,6 @@ const STATUS_OPTIONS = [
   { id: "error", label: "Error" },
   { id: "rate_limited", label: "429" },
 ] as const;
-
-function formatCompact(n: number): string {
-  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
-  if (n >= 1_000) return `${(n / 1_000).toFixed(1)}K`;
-  return n.toLocaleString();
-}
 
 export default function LogsScreen() {
   const router = useRouter();
@@ -49,14 +45,29 @@ export default function LogsScreen() {
   const [refreshing, setRefreshing] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const requestIdRef = useRef(0);
+  const abortRef = useRef<AbortController | null>(null);
 
   useEffect(() => {
     const t = setTimeout(() => setSearch(searchInput.trim()), 300);
     return () => clearTimeout(t);
   }, [searchInput]);
 
+  useEffect(() => {
+    return () => {
+      abortRef.current?.abort();
+    };
+  }, []);
+
   const fetchLogs = useCallback(
     async (offset: number, append: boolean) => {
+      if (!append) {
+        abortRef.current?.abort();
+      }
+      const controller = new AbortController();
+      abortRef.current = controller;
+      const reqId = ++requestIdRef.current;
+
       try {
         setError(null);
         const params = new URLSearchParams({
@@ -67,17 +78,23 @@ export default function LogsScreen() {
         if (statusFilter) params.set("status", statusFilter);
 
         const res = await apiRequest<{ total: number; items: RequestLogItem[] }>(
-          `/api/admin/logs?${params.toString()}`
+          `/api/admin/logs?${params.toString()}`,
+          { signal: controller.signal }
         );
+        if (reqId !== requestIdRef.current) return;
         setTotal(res.total);
         setLogs((prev) => (append ? [...prev, ...res.items] : res.items));
-      } catch (err: any) {
-        const msg = err.message || "Failed to load logs";
+      } catch (err: unknown) {
+        if (reqId !== requestIdRef.current) return;
+        if (err instanceof ApiError && err.isAborted) return;
+        const msg = getErrorMessage(err, "Failed to load logs");
         setError(msg);
         pushToast(msg, "error");
       } finally {
-        setLoading(false);
-        setLoadingMore(false);
+        if (reqId === requestIdRef.current) {
+          setLoading(false);
+          setLoadingMore(false);
+        }
       }
     },
     [pushToast, search, statusFilter]
@@ -95,7 +112,7 @@ export default function LogsScreen() {
   };
 
   const onEndReached = () => {
-    if (loadingMore || loading || logs.length >= total) return;
+    if (loadingMore || loading || refreshing || logs.length >= total) return;
     setLoadingMore(true);
     fetchLogs(logs.length, true);
   };
@@ -108,7 +125,7 @@ export default function LogsScreen() {
     []
   );
 
-  const pillBg = scheme === "dark" ? "#222227" : "#EFEFF1";
+  const pillBg = colors.pill;
   const tileBg = colors.surface;
 
   return (
@@ -383,7 +400,7 @@ const styles = StyleSheet.create({
     alignItems: "center",
   },
   logCard: {
-    borderRadius: 16,
+    borderRadius: radius.card,
     padding: spacing.md - 2,
     gap: 5,
   },

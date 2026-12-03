@@ -12,7 +12,9 @@ import {
   Text,
   View,
 } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useLocalSearchParams, useRouter } from "expo-router";
+import { cachedApiRequest, invalidateApiCache } from "../../../api/cache";
 import { apiRequest } from "../../../api/client";
 import { ProviderItem, ProviderKeyItem } from "../../../api/types";
 import { Button } from "../../../components/ui/Button";
@@ -25,28 +27,17 @@ import { useToast } from "../../../context/ToastContext";
 import { useTheme } from "../../../theme/ThemeContext";
 import { fonts, radius, spacing, type } from "../../../theme/tokens";
 import { confirmAction } from "../../../utils/confirm";
-
-function formatCompact(n: number): string {
-  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
-  if (n >= 1_000) return `${(n / 1_000).toFixed(1)}K`;
-  return n.toLocaleString();
-}
-
-function formatAdapter(adapter: string): string {
-  if (adapter === "gemini") return "Google Gemini";
-  if (adapter === "nvidia_nim") return "NVIDIA NIM";
-  return adapter.replace(/_/g, " ");
-}
-
-function formatStrategy(strategy: string): string {
-  return strategy
-    .replace(/_/g, " ")
-    .replace(/\b\w/g, (c) => c.toUpperCase());
-}
+import { formatAdapter, formatCompact, formatStrategy } from "../../../utils/format";
+import {
+  getErrorMessage,
+  parseOptionalPositiveInt,
+  parsePositiveInt,
+} from "../../../utils/validation";
 
 export default function ProviderDetailScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const router = useRouter();
+  const insets = useSafeAreaInsets();
   const { colors, scheme } = useTheme();
   const { pushToast } = useToast();
 
@@ -71,16 +62,16 @@ export default function ProviderDetailScreen() {
     }
   }, [router]);
 
-  const loadData = useCallback(async () => {
+  const loadData = useCallback(async (force = false) => {
     try {
       const [pList, kList] = await Promise.all([
-        apiRequest<ProviderItem[]>("/api/admin/providers"),
-        apiRequest<ProviderKeyItem[]>(`/api/admin/keys?provider_id=${id}`),
+        cachedApiRequest<ProviderItem[]>("/api/admin/providers", { force }),
+        cachedApiRequest<ProviderKeyItem[]>(`/api/admin/keys?provider_id=${id}`, { force }),
       ]);
       setProvider(pList.find((p) => p.id === id) || null);
       setKeys(kList);
-    } catch (err: any) {
-      pushToast(err.message || "Failed to load provider", "error");
+    } catch (err: unknown) {
+      pushToast(getErrorMessage(err, "Failed to load provider"), "error");
     } finally {
       setLoading(false);
     }
@@ -92,7 +83,7 @@ export default function ProviderDetailScreen() {
 
   const onRefresh = async () => {
     setRefreshing(true);
-    await loadData();
+    await loadData(true);
     setRefreshing(false);
   };
 
@@ -120,6 +111,13 @@ export default function ProviderDetailScreen() {
       pushToast("Label and API key are required", "error");
       return;
     }
+    const parsedPriority = parsePositiveInt(kPriority, "Priority", 100);
+    const parsedQuota = parseOptionalPositiveInt(kQuota, "Manual Quota Limit");
+    const validationErr = parsedPriority.error || parsedQuota.error;
+    if (validationErr) {
+      pushToast(validationErr, "error");
+      return;
+    }
     setSavingKey(true);
     try {
       await apiRequest(`/api/admin/providers/${id}/keys`, {
@@ -127,8 +125,8 @@ export default function ProviderDetailScreen() {
         body: JSON.stringify({
           label: kLabel.trim(),
           api_key: kSecret.trim(),
-          priority: kPriority ? Number(kPriority) : 100,
-          manual_quota_limit: kQuota ? Number(kQuota) : null,
+          priority: parsedPriority.value,
+          manual_quota_limit: parsedQuota.value,
         }),
       });
       setKLabel("");
@@ -137,9 +135,10 @@ export default function ProviderDetailScreen() {
       setKQuota("");
       setAddOpen(false);
       pushToast("Upstream key encrypted & saved", "success");
-      loadData();
-    } catch (err: any) {
-      pushToast(err.message || "Failed to add key", "error");
+      invalidateApiCache("/api/admin/keys");
+      loadData(true);
+    } catch (err: unknown) {
+      pushToast(getErrorMessage(err, "Failed to add key"), "error");
     } finally {
       setSavingKey(false);
     }
@@ -227,8 +226,7 @@ export default function ProviderDetailScreen() {
   );
 
   const tileBg = colors.surface;
-  const fillBg =
-    scheme === "dark" ? "rgba(250, 204, 21, 0.24)" : "#FDE047";
+  const fillBg = colors.quotaFill;
 
   const totalRequests = keys.reduce((sum, k) => sum + k.total_requests, 0);
   const totalTokens = keys.reduce((sum, k) => sum + k.estimated_tokens, 0);
@@ -512,7 +510,11 @@ export default function ProviderDetailScreen() {
           <View
             style={[
               styles.sheet,
-              { backgroundColor: colors.card, borderColor: colors.separator },
+              {
+                backgroundColor: colors.card,
+                borderColor: colors.separator,
+                paddingBottom: Math.max(insets.bottom, spacing.lg),
+              },
             ]}
           >
             <View

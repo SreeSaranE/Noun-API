@@ -67,7 +67,10 @@ function AppShell() {
         onStartShouldSetPanResponder: () => false,
         onMoveShouldSetPanResponder: () => false,
         onMoveShouldSetPanResponderCapture: (_, gs) =>
-          canSwipeOpen && gs.dx > 16 && Math.abs(gs.dx) > Math.abs(gs.dy) * 2.0,
+          canSwipeOpen &&
+          gs.x0 <= 28 &&
+          gs.dx > 16 &&
+          Math.abs(gs.dx) > Math.abs(gs.dy) * 2.0,
         onPanResponderGrant: () => {
           setDragging(true);
           progress.setValue(0);
@@ -104,14 +107,14 @@ function AppShell() {
 
   return (
     <View
-      style={{ flex: 1, backgroundColor: colors.grouped }}
+      style={{ flex: 1, backgroundColor: colors.background }}
       {...(canSwipeOpen ? openPanResponder.panHandlers : {})}
     >
       <TopBar />
       <Stack
         screenOptions={{
           headerShown: false,
-          contentStyle: { backgroundColor: colors.grouped },
+          contentStyle: { backgroundColor: colors.background },
         }}
       />
       <Sidebar

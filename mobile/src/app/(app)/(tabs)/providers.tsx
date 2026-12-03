@@ -10,8 +10,10 @@ import {
   Text,
   View,
 } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useFocusEffect, useRouter } from "expo-router";
 import Ionicons from "@expo/vector-icons/Ionicons";
+import { cachedApiRequest, invalidateApiCache } from "../../../api/cache";
 import { apiRequest } from "../../../api/client";
 import { ProviderItem, ProviderKeyItem } from "../../../api/types";
 import { Button } from "../../../components/ui/Button";
@@ -22,21 +24,12 @@ import { useTopBarConfig } from "../../../context/TopBarContext";
 import { useToast } from "../../../context/ToastContext";
 import { useTheme } from "../../../theme/ThemeContext";
 import { fonts, radius, spacing, type } from "../../../theme/tokens";
-
-function formatAdapter(adapter: string): string {
-  if (adapter === "gemini") return "Google Gemini";
-  if (adapter === "nvidia_nim") return "NVIDIA NIM";
-  return adapter.replace(/_/g, " ");
-}
-
-function formatStrategy(strategy: string): string {
-  return strategy
-    .replace(/_/g, " ")
-    .replace(/\b\w/g, (c) => c.toUpperCase());
-}
+import { formatAdapter, formatStrategy } from "../../../utils/format";
+import { getErrorMessage } from "../../../utils/validation";
 
 export default function ProvidersScreen() {
   const router = useRouter();
+  const insets = useSafeAreaInsets();
   const { colors, scheme } = useTheme();
   const { pushToast } = useToast();
 
@@ -51,17 +44,17 @@ export default function ProvidersScreen() {
   const [pAdapter, setPAdapter] = useState<"gemini" | "nvidia_nim">("gemini");
   const [creating, setCreating] = useState(false);
 
-  const loadData = useCallback(async () => {
+  const loadData = useCallback(async (force = false) => {
     try {
       setError(null);
       const [pData, kData] = await Promise.all([
-        apiRequest<ProviderItem[]>("/api/admin/providers"),
-        apiRequest<ProviderKeyItem[]>("/api/admin/keys"),
+        cachedApiRequest<ProviderItem[]>("/api/admin/providers", { force }),
+        cachedApiRequest<ProviderKeyItem[]>("/api/admin/keys", { force }),
       ]);
       setProviders(pData);
       setKeys(kData);
-    } catch (err: any) {
-      const msg = err.message || "Failed to load providers";
+    } catch (err: unknown) {
+      const msg = getErrorMessage(err, "Failed to load providers");
       setError(msg);
       pushToast(msg, "error");
     } finally {
@@ -77,7 +70,7 @@ export default function ProvidersScreen() {
 
   const onRefresh = async () => {
     setRefreshing(true);
-    await loadData();
+    await loadData(true);
     setRefreshing(false);
   };
 
@@ -95,7 +88,8 @@ export default function ProvidersScreen() {
       setPName("");
       setModalOpen(false);
       pushToast("Provider added", "success");
-      loadData();
+      invalidateApiCache("/api/admin/providers");
+      loadData(true);
     } catch (err: any) {
       pushToast(err.message || "Failed to create provider", "error");
     } finally {
@@ -123,7 +117,7 @@ export default function ProvidersScreen() {
   ).length;
   const activeKeyCount = keys.filter((k) => k.status === "active").length;
 
-  const pillBg = scheme === "dark" ? "#222227" : "#EFEFF1";
+  const pillBg = colors.pill;
   const tileBg = colors.surface;
 
   return (
@@ -257,7 +251,11 @@ export default function ProvidersScreen() {
           <View
             style={[
               styles.sheet,
-              { backgroundColor: colors.card, borderColor: colors.separator },
+              {
+                backgroundColor: colors.card,
+                borderColor: colors.separator,
+                paddingBottom: Math.max(insets.bottom, spacing.lg),
+              },
             ]}
           >
             <View

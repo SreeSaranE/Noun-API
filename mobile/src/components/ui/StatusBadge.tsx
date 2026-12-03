@@ -24,7 +24,7 @@ export function StatusBadge({ status }: { status: string }) {
         styles.badge,
         {
           borderColor: fg,
-          backgroundColor: colors.surface,
+          backgroundColor: colors.card,
         },
       ]}
     >
@@ -37,7 +37,6 @@ export function StatusBadge({ status }: { status: string }) {
 
 const styles = StyleSheet.create({
   badge: {
-    alignSelf: "flex-start",
     borderRadius: radius.full,
     borderWidth: StyleSheet.hairlineWidth,
     paddingHorizontal: spacing.sm + 2,
