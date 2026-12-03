@@ -116,6 +116,12 @@ export interface ModelItem {
   created_at: string;
 }
 
+export interface AvailableModelItem {
+  id: string;
+  display_name: string | null;
+  context_limit: number | null;
+}
+
 export interface RoutingPolicyItem {
   id: string;
   name: string;

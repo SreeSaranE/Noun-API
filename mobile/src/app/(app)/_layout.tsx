@@ -1,12 +1,17 @@
-import React, { useMemo, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   Animated,
+  BackHandler,
   Easing,
   PanResponder,
   View,
   useWindowDimensions,
 } from "react-native";
-import { Stack } from "expo-router";
+import { Stack, usePathname, useRouter } from "expo-router";
+
+export const unstable_settings = {
+  anchor: "(tabs)",
+};
 import { TopBar } from "../../components/layout/TopBar";
 import { Sidebar } from "../../components/sidebar/Sidebar";
 import { SidebarProvider, useSidebar } from "../../context/SidebarContext";
@@ -18,9 +23,39 @@ function AppShell() {
   const { colors } = useTheme();
   const { visible, openSidebar, closeSidebar } = useSidebar();
   const { showBack } = useTopBarState();
+  const pathname = usePathname();
+  const router = useRouter();
   const canSwipeOpen = !visible && !showBack;
   const { width: windowWidth } = useWindowDimensions();
   const drawerWidth = Math.min(300, windowWidth * 0.82);
+
+  const pathnameRef = useRef(pathname);
+  pathnameRef.current = pathname;
+  const visibleRef = useRef(visible);
+  visibleRef.current = visible;
+
+  useEffect(() => {
+    const sub = BackHandler.addEventListener("hardwareBackPress", () => {
+      if (visibleRef.current) {
+        return false;
+      }
+
+      const currentPath = pathnameRef.current;
+      const isDashboard = currentPath === "/" || currentPath === "/index";
+      if (isDashboard) {
+        return false;
+      }
+
+      if (router.canGoBack()) {
+        return false;
+      }
+
+      router.replace("/");
+      return true;
+    });
+
+    return () => sub?.remove?.();
+  }, [router]);
 
   const progress = useRef(new Animated.Value(0)).current;
   const [dragging, setDragging] = useState(false);

@@ -5,19 +5,20 @@ export function useReduceMotion(): boolean {
   const [reduceMotion, setReduceMotion] = useState(false);
 
   useEffect(() => {
-    let isMounted = true;
+    let mounted = true;
     AccessibilityInfo.isReduceMotionEnabled()
       .then((enabled) => {
-        if (isMounted) setReduceMotion(enabled);
+        if (mounted) setReduceMotion(enabled);
       })
-      .catch(() => {});
+      .catch(() => undefined);
 
-    const sub = AccessibilityInfo.addEventListener("reduceMotionChanged", (enabled: boolean) => {
-      setReduceMotion(enabled);
-    });
+    const sub = AccessibilityInfo.addEventListener(
+      "reduceMotionChanged",
+      (enabled) => setReduceMotion(enabled)
+    );
 
     return () => {
-      isMounted = false;
+      mounted = false;
       sub?.remove?.();
     };
   }, []);

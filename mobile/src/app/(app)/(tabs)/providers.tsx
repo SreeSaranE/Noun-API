@@ -1,6 +1,8 @@
 import React, { useCallback, useState } from "react";
 import {
+  KeyboardAvoidingView,
   Modal,
+  Platform,
   Pressable,
   RefreshControl,
   ScrollView,
@@ -13,19 +15,29 @@ import Ionicons from "@expo/vector-icons/Ionicons";
 import { apiRequest } from "../../../api/client";
 import { ProviderItem, ProviderKeyItem } from "../../../api/types";
 import { Button } from "../../../components/ui/Button";
-import { Card, SectionLabel } from "../../../components/ui/Card";
 import { EmptyState } from "../../../components/ui/EmptyState";
 import { Input } from "../../../components/ui/Input";
 import { SectionError, SkeletonListCard } from "../../../components/ui/Skeleton";
-import { StatusBadge } from "../../../components/ui/StatusBadge";
 import { useTopBarConfig } from "../../../context/TopBarContext";
 import { useToast } from "../../../context/ToastContext";
 import { useTheme } from "../../../theme/ThemeContext";
-import { radius, spacing, type } from "../../../theme/tokens";
+import { fonts, radius, spacing, type } from "../../../theme/tokens";
+
+function formatAdapter(adapter: string): string {
+  if (adapter === "gemini") return "Google Gemini";
+  if (adapter === "nvidia_nim") return "NVIDIA NIM";
+  return adapter.replace(/_/g, " ");
+}
+
+function formatStrategy(strategy: string): string {
+  return strategy
+    .replace(/_/g, " ")
+    .replace(/\b\w/g, (c) => c.toUpperCase());
+}
 
 export default function ProvidersScreen() {
   const router = useRouter();
-  const { colors } = useTheme();
+  const { colors, scheme } = useTheme();
   const { pushToast } = useToast();
 
   const [providers, setProviders] = useState<ProviderItem[]>([]);
@@ -93,21 +105,29 @@ export default function ProvidersScreen() {
 
   useTopBarConfig(
     () => ({
-      title: "Providers & Keys",
-      subtitle: `${providers.length} provider${providers.length === 1 ? "" : "s"}`,
+      title: "Providers",
+      minimal: true,
       actions: [
         {
           key: "add-provider",
-          label: "Add",
+          label: "+ New",
           onPress: () => setModalOpen(true),
         },
       ],
     }),
-    [providers.length]
+    []
   );
 
+  const healthyCount = providers.filter(
+    (p) => p.is_enabled && p.health_status === "healthy"
+  ).length;
+  const activeKeyCount = keys.filter((k) => k.status === "active").length;
+
+  const pillBg = scheme === "dark" ? "#222227" : "#EFEFF1";
+  const tileBg = colors.surface;
+
   return (
-    <View style={[styles.safe, { backgroundColor: colors.grouped }]}>
+    <View style={[styles.safe, { backgroundColor: colors.background }]}>
       <ScrollView
         contentContainerStyle={styles.scroll}
         showsVerticalScrollIndicator={false}
@@ -119,7 +139,27 @@ export default function ProvidersScreen() {
           />
         }
       >
-        <SectionLabel>Upstream Providers</SectionLabel>
+        {/* Editorial Hero Header */}
+        <View style={styles.heroHeader}>
+          <Text style={[styles.heroTitle, { color: colors.text }]}>
+            Providers
+          </Text>
+          {providers.length > 0 ? (
+            <View style={styles.chipRow}>
+              <View style={[styles.metricChip, { backgroundColor: pillBg }]}>
+                <Text style={[styles.metricChipText, { color: colors.textSecondary }]}>
+                  {healthyCount}/{providers.length} healthy
+                </Text>
+              </View>
+              <View style={[styles.metricChip, { backgroundColor: pillBg }]}>
+                <Text style={[styles.metricChipText, { color: colors.textSecondary }]}>
+                  {activeKeyCount} active {activeKeyCount === 1 ? "key" : "keys"}
+                </Text>
+              </View>
+            </View>
+          ) : null}
+        </View>
+
         {loading && providers.length === 0 ? (
           <SkeletonListCard rows={3} />
         ) : error && providers.length === 0 ? (
@@ -128,59 +168,103 @@ export default function ProvidersScreen() {
           <EmptyState
             title="No providers configured"
             description="Add a provider to store encrypted upstream API keys."
-              actionLabel="Add Provider"
-              onAction={() => setModalOpen(true)}
-            />
-          ) : (
-            <Card divided>
-              {providers.map((p) => {
-                const count = keys.filter((k) => k.provider_id === p.id).length;
-                return (
-                  <Pressable
-                    key={p.id}
-                    onPress={() => router.push(`/provider/${p.id}`)}
-                    style={({ pressed }) => [styles.row, { opacity: pressed ? 0.65 : 1 }]}
-                  >
-                    <View style={styles.rowLeft}>
-                      <Text style={[type.rowTitle, { color: colors.text }]} numberOfLines={1}>
+            actionLabel="Add Provider"
+            onAction={() => setModalOpen(true)}
+          />
+        ) : (
+          <View style={styles.cardList}>
+            {providers.map((p) => {
+              const pKeys = keys.filter((k) => k.provider_id === p.id);
+              const dotColor = !p.is_enabled
+                ? colors.textTertiary
+                : p.health_status === "healthy"
+                  ? colors.success
+                  : p.health_status === "degraded"
+                    ? colors.warning
+                    : colors.danger;
+
+              return (
+                <Pressable
+                  key={p.id}
+                  onPress={() => router.push(`/provider/${p.id}`)}
+                  style={({ pressed }) => [
+                    styles.providerCard,
+                    {
+                      backgroundColor: tileBg,
+                      opacity: pressed ? 0.72 : 1,
+                    },
+                  ]}
+                >
+                  <View style={styles.cardTopRow}>
+                    <View style={styles.titleWrap}>
+                      <View
+                        style={[styles.statusDot, { backgroundColor: dotColor }]}
+                      />
+                      <Text
+                        style={[styles.providerName, { color: colors.text }]}
+                        numberOfLines={1}
+                      >
                         {p.name}
                       </Text>
-                      <Text style={[type.caption, { color: colors.textSecondary }]}>
-                        {p.adapter_type} · {count} key{count === 1 ? "" : "s"} ·{" "}
-                        {p.key_selection_strategy}
-                      </Text>
                     </View>
-                    <View style={styles.rowRight}>
-                      <StatusBadge status={p.health_status} />
+
+                    <View style={styles.cardRightTop}>
+                      <View style={[styles.keyBadge, { backgroundColor: colors.card }]}>
+                        <Text
+                          style={[styles.keyBadgeText, { color: colors.textSecondary }]}
+                        >
+                          {pKeys.length} {pKeys.length === 1 ? "key" : "keys"}
+                        </Text>
+                      </View>
                       <Ionicons
                         name="chevron-forward"
-                        size={18}
+                        size={16}
                         color={colors.textTertiary}
                       />
                     </View>
-                  </Pressable>
-                );
-              })}
-            </Card>
-          )}
-        </ScrollView>
+                  </View>
 
+                  <View style={styles.cardBottomRow}>
+                    <Text style={[styles.metaText, { color: colors.textSecondary }]}>
+                      {formatAdapter(p.adapter_type)}
+                    </Text>
+                    <Text style={[styles.strategyText, { color: colors.textTertiary }]}>
+                      {formatStrategy(p.key_selection_strategy)}
+                    </Text>
+                  </View>
+                </Pressable>
+              );
+            })}
+          </View>
+        )}
+      </ScrollView>
+
+      {/* Add Provider Bottom Sheet */}
       <Modal
         visible={modalOpen}
         transparent
         animationType="fade"
         onRequestClose={() => setModalOpen(false)}
       >
-        <Pressable style={styles.backdrop} onPress={() => setModalOpen(false)}>
+        <KeyboardAvoidingView
+          style={styles.backdrop}
+          behavior={Platform.OS === "ios" ? "padding" : "height"}
+        >
           <Pressable
+            style={styles.backdropDismiss}
+            onPress={() => setModalOpen(false)}
+          />
+          <View
             style={[
               styles.sheet,
               { backgroundColor: colors.card, borderColor: colors.separator },
             ]}
-            onPress={() => {}}
           >
-            <Text style={[type.headline, { color: colors.text, marginBottom: spacing.md }]}>
-              Add Provider
+            <View
+              style={[styles.sheetHandle, { backgroundColor: colors.separator }]}
+            />
+            <Text style={[styles.sheetTitle, { color: colors.text }]}>
+              New Provider
             </Text>
 
             <View style={styles.form}>
@@ -192,10 +276,15 @@ export default function ProvidersScreen() {
               />
 
               <View style={{ gap: spacing.xs + 2 }}>
-                <Text style={[type.caption, { color: colors.textSecondary, fontWeight: "500" }]}>
+                <Text
+                  style={[
+                    type.caption,
+                    { color: colors.textSecondary, fontWeight: "500" },
+                  ]}
+                >
                   Adapter Type
                 </Text>
-                <View style={styles.adapterRow}>
+                <View style={[styles.segmented, { backgroundColor: tileBg }]}>
                   {(
                     [
                       { id: "gemini", label: "Google Gemini" },
@@ -208,19 +297,16 @@ export default function ProvidersScreen() {
                         key={opt.id}
                         onPress={() => setPAdapter(opt.id)}
                         style={[
-                          styles.adapterChip,
-                          {
-                            backgroundColor: active ? colors.surface : "transparent",
-                            borderColor: active ? colors.accent : colors.separator,
-                          },
+                          styles.segBtn,
+                          active && { backgroundColor: colors.card },
                         ]}
                       >
                         <Text
                           style={[
-                            type.caption,
+                            styles.segText,
                             {
-                              color: active ? colors.accent : colors.textSecondary,
-                              fontWeight: "600",
+                              color: active ? colors.text : colors.textSecondary,
+                              fontFamily: active ? fonts.semiBold : fonts.medium,
                             },
                           ]}
                         >
@@ -247,8 +333,8 @@ export default function ProvidersScreen() {
                 />
               </View>
             </View>
-          </Pressable>
-        </Pressable>
+          </View>
+        </KeyboardAvoidingView>
       </Modal>
     </View>
   );
@@ -256,37 +342,137 @@ export default function ProvidersScreen() {
 
 const styles = StyleSheet.create({
   safe: { flex: 1 },
-  center: { flex: 1, alignItems: "center", justifyContent: "center" },
-  scroll: { padding: spacing.md, paddingBottom: spacing.xl * 2 },
-  row: {
+  scroll: {
+    paddingHorizontal: spacing.md + 4,
+    paddingTop: spacing.sm,
+    paddingBottom: spacing.xl * 2,
+  },
+  heroHeader: {
+    marginBottom: spacing.lg,
+  },
+  heroTitle: {
+    fontFamily: fonts.semiBold,
+    fontSize: 30,
+    lineHeight: 36,
+    letterSpacing: -0.8,
+  },
+  chipRow: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    gap: spacing.xs + 2,
+    marginTop: spacing.sm + 2,
+  },
+  metricChip: {
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: radius.sm,
+  },
+  metricChipText: {
+    fontFamily: fonts.medium,
+    fontSize: 12,
+  },
+  cardList: {
+    gap: spacing.sm + 4,
+  },
+  providerCard: {
+    borderRadius: 18,
+    padding: spacing.md,
+    gap: spacing.sm,
+  },
+  cardTopRow: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
-    gap: spacing.md,
-    paddingHorizontal: spacing.md,
-    paddingVertical: spacing.sm + 6,
+    gap: spacing.sm,
   },
-  rowLeft: { flex: 1, gap: 2 },
-  rowRight: { flexDirection: "row", alignItems: "center", gap: spacing.sm },
+  titleWrap: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    flex: 1,
+  },
+  statusDot: {
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+  },
+  providerName: {
+    fontFamily: fonts.semiBold,
+    fontSize: 16,
+    letterSpacing: -0.2,
+    flex: 1,
+  },
+  cardRightTop: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+  },
+  keyBadge: {
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: radius.sm - 2,
+  },
+  keyBadgeText: {
+    fontFamily: fonts.medium,
+    fontSize: 11,
+  },
+  cardBottomRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    marginTop: 2,
+  },
+  metaText: {
+    fontFamily: fonts.regular,
+    fontSize: 13,
+  },
+  strategyText: {
+    fontFamily: fonts.medium,
+    fontSize: 12,
+  },
   backdrop: {
     flex: 1,
-    backgroundColor: "rgba(0, 0, 0, 0.5)",
-    justifyContent: "center",
-    padding: spacing.md,
+    backgroundColor: "rgba(0, 0, 0, 0.45)",
+    justifyContent: "flex-end",
+  },
+  backdropDismiss: {
+    flex: 1,
   },
   sheet: {
-    borderRadius: radius.card,
-    borderWidth: StyleSheet.hairlineWidth,
-    padding: spacing.lg,
+    borderTopLeftRadius: 24,
+    borderTopRightRadius: 24,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    paddingHorizontal: spacing.lg,
+    paddingTop: spacing.sm + 4,
+    paddingBottom: spacing.xl,
+  },
+  sheetHandle: {
+    width: 36,
+    height: 4,
+    borderRadius: 2,
+    alignSelf: "center",
+    marginBottom: spacing.md,
+  },
+  sheetTitle: {
+    fontFamily: fonts.semiBold,
+    fontSize: 20,
+    letterSpacing: -0.3,
+    marginBottom: spacing.md,
   },
   form: { gap: spacing.md },
-  adapterRow: { flexDirection: "row", gap: spacing.sm },
-  adapterChip: {
+  segmented: {
+    flexDirection: "row",
+    borderRadius: radius.md,
+    padding: 3,
+  },
+  segBtn: {
     flex: 1,
     alignItems: "center",
-    paddingVertical: spacing.sm + 2,
-    borderRadius: radius.sm,
-    borderWidth: 1,
+    paddingVertical: 8,
+    borderRadius: radius.sm + 1,
+  },
+  segText: {
+    fontSize: 13,
   },
   sheetActions: {
     flexDirection: "row",

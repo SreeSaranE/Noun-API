@@ -15,29 +15,53 @@ import {
 import { usePathname, useRouter } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import Ionicons from "@expo/vector-icons/Ionicons";
+import { useAuth } from "../../context/AuthContext";
 import { useReduceMotion } from "../../hooks/useReduceMotion";
 import { useTheme } from "../../theme/ThemeContext";
-import { spacing, type } from "../../theme/tokens";
+import { fonts, radius, spacing } from "../../theme/tokens";
 import { SidebarRow } from "./SidebarRows";
 
 export interface NavItem {
   label: string;
-  href: "/" | "/applications" | "/providers" | "/models" | "/analytics" | "/logs" | "/routing" | "/settings" | "/docs";
+  href:
+    | "/"
+    | "/applications"
+    | "/providers"
+    | "/models"
+    | "/logs"
+    | "/routing"
+    | "/settings"
+    | "/docs";
   icon: keyof typeof Ionicons.glyphMap;
   activeIcon: keyof typeof Ionicons.glyphMap;
 }
 
-export const SIDEBAR_NAV_ITEMS: NavItem[] = [
-  { label: "Overview", href: "/", icon: "stats-chart-outline", activeIcon: "stats-chart" },
+const GATEWAY_NAV_ITEMS: NavItem[] = [
+  { label: "Dashboard", href: "/", icon: "grid-outline", activeIcon: "grid" },
   { label: "Applications", href: "/applications", icon: "apps-outline", activeIcon: "apps" },
   { label: "Providers", href: "/providers", icon: "server-outline", activeIcon: "server" },
   { label: "Models", href: "/models", icon: "cube-outline", activeIcon: "cube" },
-  { label: "Analytics", href: "/analytics", icon: "bar-chart-outline", activeIcon: "bar-chart" },
-  { label: "Logs", href: "/logs", icon: "list-outline", activeIcon: "list" },
   { label: "Routing", href: "/routing", icon: "git-branch-outline", activeIcon: "git-branch" },
-  { label: "Settings", href: "/settings", icon: "settings-outline", activeIcon: "settings" },
-  { label: "Docs", href: "/docs", icon: "document-text-outline", activeIcon: "document-text" },
+  { label: "Logs", href: "/logs", icon: "list-outline", activeIcon: "list" },
 ];
+
+const SYSTEM_NAV_ITEMS: NavItem[] = [
+  { label: "Settings", href: "/settings", icon: "settings-outline", activeIcon: "settings" },
+  { label: "API Docs", href: "/docs", icon: "document-text-outline", activeIcon: "document-text" },
+];
+
+export const SIDEBAR_NAV_ITEMS: NavItem[] = [
+  ...GATEWAY_NAV_ITEMS,
+  ...SYSTEM_NAV_ITEMS,
+];
+
+function formatHost(url: string): string {
+  try {
+    return new URL(url).host;
+  } catch {
+    return url.replace(/^https?:\/\//, "");
+  }
+}
 
 export interface SidebarProps {
   visible: boolean;
@@ -55,6 +79,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onClose,
 }) => {
   const { colors, scheme } = useTheme();
+  const { user, serverUrl } = useAuth();
   const insets = useSafeAreaInsets();
   const router = useRouter();
   const pathname = usePathname();
@@ -153,7 +178,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
   const backdropOpacity = progress.interpolate({
     inputRange: [0, 1],
-    outputRange: [0, 0.4],
+    outputRange: [0, 0.36],
   });
 
   function isRouteActive(href: NavItem["href"]): boolean {
@@ -170,9 +195,17 @@ export const Sidebar: React.FC<SidebarProps> = ({
     }
   }
 
+  const host = serverUrl ? formatHost(serverUrl) : null;
+
   return (
     <View style={StyleSheet.absoluteFill} pointerEvents="box-none">
-      <Animated.View style={[StyleSheet.absoluteFill, styles.backdrop, { opacity: backdropOpacity }]}>
+      <Animated.View
+        style={[
+          StyleSheet.absoluteFill,
+          styles.backdrop,
+          { opacity: backdropOpacity },
+        ]}
+      >
         <Pressable
           style={StyleSheet.absoluteFill}
           onPress={onClose}
@@ -198,31 +231,66 @@ export const Sidebar: React.FC<SidebarProps> = ({
         accessibilityViewIsModal={true}
         {...panResponder.panHandlers}
       >
+        {/* Minimal Brand Header */}
         <View style={styles.header}>
           <View style={styles.brandRow}>
-            <Image source={require("../../../assets/icon.png")} style={styles.logo} />
-            <Text style={[type.headline, { color: colors.text }]}>Noun API</Text>
+            <Image
+              source={require("../../../assets/logo-transparent.png")}
+              style={styles.logo}
+              resizeMode="contain"
+            />
+            <Text style={[styles.brandName, { color: colors.text }]}>
+              Noun API
+            </Text>
           </View>
           <Pressable
             onPress={onClose}
             accessibilityRole="button"
             accessibilityLabel="Close sidebar"
             hitSlop={6}
-            style={({ pressed }) => [styles.closeBtn, { opacity: pressed ? 0.5 : 1 }]}
+            style={({ pressed }) => [
+              styles.closeBtn,
+              { opacity: pressed ? 0.5 : 1 },
+            ]}
           >
-            <Ionicons name="close" size={22} color={colors.textSecondary} />
+            <Ionicons name="close" size={20} color={colors.textSecondary} />
           </Pressable>
         </View>
-
-        <View style={[styles.separator, { backgroundColor: colors.separator }]} />
 
         <ScrollView
           style={styles.scroll}
           contentContainerStyle={styles.scrollContent}
           showsVerticalScrollIndicator={false}
         >
+          <Text style={[styles.groupLabel, { color: colors.textTertiary }]}>
+            Gateway
+          </Text>
           <View style={styles.group}>
-            {SIDEBAR_NAV_ITEMS.map((item) => {
+            {GATEWAY_NAV_ITEMS.map((item) => {
+              const active = isRouteActive(item.href);
+              return (
+                <SidebarRow
+                  key={item.href}
+                  icon={active ? item.activeIcon : item.icon}
+                  label={item.label}
+                  active={active}
+                  onPress={() => handleNavigate(item.href)}
+                />
+              );
+            })}
+          </View>
+
+          <Text
+            style={[
+              styles.groupLabel,
+              styles.groupLabelSpaced,
+              { color: colors.textTertiary },
+            ]}
+          >
+            System
+          </Text>
+          <View style={styles.group}>
+            {SYSTEM_NAV_ITEMS.map((item) => {
               const active = isRouteActive(item.href);
               return (
                 <SidebarRow
@@ -236,6 +304,42 @@ export const Sidebar: React.FC<SidebarProps> = ({
             })}
           </View>
         </ScrollView>
+
+        {/* Compact Account / Server Footer */}
+        {user?.email || host ? (
+          <Pressable
+            onPress={() => handleNavigate("/settings")}
+            style={({ pressed }) => [
+              styles.footerCard,
+              {
+                backgroundColor: colors.surface,
+                opacity: pressed ? 0.72 : 1,
+              },
+            ]}
+          >
+            {user?.email ? (
+              <Text
+                style={[styles.footerEmail, { color: colors.text }]}
+                numberOfLines={1}
+              >
+                {user.email}
+              </Text>
+            ) : null}
+            {host ? (
+              <View style={styles.footerHostRow}>
+                <View
+                  style={[styles.hostDot, { backgroundColor: colors.success }]}
+                />
+                <Text
+                  style={[styles.footerHost, { color: colors.textSecondary }]}
+                  numberOfLines={1}
+                >
+                  {host}
+                </Text>
+              </View>
+            ) : null}
+          </Pressable>
+        ) : null}
       </Animated.View>
     </View>
   );
@@ -255,44 +359,84 @@ const styles = StyleSheet.create({
   drawerShadow: {
     shadowColor: "#000000",
     shadowOffset: { width: 2, height: 0 },
-    shadowOpacity: 0.1,
-    shadowRadius: 8,
-    elevation: 16,
+    shadowOpacity: 0.08,
+    shadowRadius: 12,
+    elevation: 14,
   },
   header: {
-    height: 52,
+    height: 58,
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
-    paddingLeft: spacing.md,
-    paddingRight: spacing.xs,
+    paddingLeft: spacing.md + 4,
+    paddingRight: spacing.sm,
   },
   brandRow: {
     flexDirection: "row",
     alignItems: "center",
-    gap: spacing.sm,
+    gap: spacing.sm + 2,
   },
   logo: {
-    width: 28,
-    height: 28,
-    borderRadius: 6,
+    width: 26,
+    height: 26,
+  },
+  brandName: {
+    fontFamily: fonts.semiBold,
+    fontSize: 18,
+    letterSpacing: -0.4,
   },
   closeBtn: {
-    width: 40,
-    height: 40,
+    width: 36,
+    height: 36,
     alignItems: "center",
     justifyContent: "center",
-  },
-  separator: {
-    height: StyleSheet.hairlineWidth,
   },
   scroll: {
     flex: 1,
   },
   scrollContent: {
-    paddingVertical: spacing.sm,
+    paddingTop: spacing.sm,
+    paddingBottom: spacing.md,
+  },
+  groupLabel: {
+    fontFamily: fonts.medium,
+    fontSize: 11,
+    textTransform: "uppercase",
+    letterSpacing: 0.7,
+    marginLeft: spacing.md + 8,
+    marginBottom: spacing.xs + 2,
+  },
+  groupLabelSpaced: {
+    marginTop: spacing.md + 4,
   },
   group: {
-    paddingVertical: spacing.xs,
+    gap: 1,
+  },
+  footerCard: {
+    marginHorizontal: spacing.sm + 4,
+    marginBottom: spacing.sm + 4,
+    paddingHorizontal: spacing.md - 2,
+    paddingVertical: spacing.sm + 4,
+    borderRadius: radius.card,
+    gap: 4,
+  },
+  footerEmail: {
+    fontFamily: fonts.medium,
+    fontSize: 13,
+  },
+  footerHostRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+  },
+  hostDot: {
+    width: 7,
+    height: 7,
+    borderRadius: 4,
+  },
+  footerHost: {
+    fontFamily: fonts.regular,
+    fontSize: 12,
+    flex: 1,
   },
 });

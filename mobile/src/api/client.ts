@@ -5,7 +5,7 @@ const TOKEN_KEY = "noun_api_admin_token";
 const USER_KEY = "noun_api_admin_user";
 const SERVER_URL_KEY = "noun_api_server_url";
 export const DEFAULT_API_URL =
-  (process.env.EXPO_PUBLIC_API_URL || "https://api-manager-backend-z4lt.onrender.com").replace(
+  (process.env.EXPO_PUBLIC_API_URL || "https://api-manager-backend-y7n5.onrender.com").replace(
     /\/+$/,
     ""
   );

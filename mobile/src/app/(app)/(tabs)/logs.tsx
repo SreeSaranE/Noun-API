@@ -15,11 +15,10 @@ import { apiRequest } from "../../../api/client";
 import { RequestLogItem } from "../../../api/types";
 import { EmptyState } from "../../../components/ui/EmptyState";
 import { SectionError, SkeletonListCard } from "../../../components/ui/Skeleton";
-import { StatusBadge } from "../../../components/ui/StatusBadge";
 import { useTopBarConfig } from "../../../context/TopBarContext";
 import { useToast } from "../../../context/ToastContext";
 import { useTheme } from "../../../theme/ThemeContext";
-import { radius, spacing, type } from "../../../theme/tokens";
+import { fonts, radius, spacing, type } from "../../../theme/tokens";
 
 const PAGE_SIZE = 30;
 
@@ -30,9 +29,15 @@ const STATUS_OPTIONS = [
   { id: "rate_limited", label: "429" },
 ] as const;
 
+function formatCompact(n: number): string {
+  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
+  if (n >= 1_000) return `${(n / 1_000).toFixed(1)}K`;
+  return n.toLocaleString();
+}
+
 export default function LogsScreen() {
   const router = useRouter();
-  const { colors } = useTheme();
+  const { colors, scheme } = useTheme();
   const { pushToast } = useToast();
 
   const [logs, setLogs] = useState<RequestLogItem[]>([]);
@@ -97,20 +102,32 @@ export default function LogsScreen() {
 
   useTopBarConfig(
     () => ({
-      title: "Request Logs",
-      subtitle: `${total.toLocaleString()} total`,
+      title: "Logs",
+      minimal: true,
     }),
-    [total]
+    []
   );
 
-  return (
-    <View style={[styles.safe, { backgroundColor: colors.grouped }]}>
+  const pillBg = scheme === "dark" ? "#222227" : "#EFEFF1";
+  const tileBg = colors.surface;
 
-      <View style={[styles.filterBox, { borderBottomColor: colors.separator }]}>
-        <View style={[styles.searchBar, { backgroundColor: colors.surface }]}>
-          <Ionicons name="search" size={16} color={colors.textTertiary} />
+  return (
+    <View style={[styles.safe, { backgroundColor: colors.background }]}>
+      {/* Hero + Search + Status Filter */}
+      <View style={styles.headerBlock}>
+        <View style={styles.heroRow}>
+          <Text style={[styles.heroTitle, { color: colors.text }]}>Logs</Text>
+          <View style={[styles.countPill, { backgroundColor: pillBg }]}>
+            <Text style={[styles.countPillText, { color: colors.textSecondary }]}>
+              {total.toLocaleString()} total
+            </Text>
+          </View>
+        </View>
+
+        <View style={[styles.searchBar, { backgroundColor: tileBg }]}>
+          <Ionicons name="search-outline" size={16} color={colors.textTertiary} />
           <TextInput
-            style={[type.body, styles.searchInput, { color: colors.text }]}
+            style={[styles.searchInput, { color: colors.text }]}
             placeholder="Search model or ID..."
             placeholderTextColor={colors.textTertiary}
             value={searchInput}
@@ -121,12 +138,16 @@ export default function LogsScreen() {
           />
           {searchInput.length > 0 ? (
             <Pressable onPress={() => setSearchInput("")} hitSlop={10}>
-              <Ionicons name="close-circle" size={16} color={colors.textTertiary} />
+              <Ionicons
+                name="close-circle"
+                size={16}
+                color={colors.textTertiary}
+              />
             </Pressable>
           ) : null}
         </View>
 
-        <View style={styles.chipsRow}>
+        <View style={[styles.segmented, { backgroundColor: tileBg }]}>
           {STATUS_OPTIONS.map((opt) => {
             const active = statusFilter === opt.id;
             return (
@@ -134,20 +155,16 @@ export default function LogsScreen() {
                 key={opt.id || "all"}
                 onPress={() => setStatusFilter(opt.id)}
                 style={[
-                  styles.chip,
-                  {
-                    backgroundColor: active ? colors.surface : "transparent",
-                    borderColor: active ? colors.accent : colors.separator,
-                  },
+                  styles.segBtn,
+                  active && { backgroundColor: colors.card },
                 ]}
               >
                 <Text
                   style={[
-                    type.caption,
+                    styles.segText,
                     {
-                      fontSize: 12,
-                      color: active ? colors.accent : colors.textSecondary,
-                      fontWeight: "600",
+                      color: active ? colors.text : colors.textSecondary,
+                      fontFamily: active ? fonts.semiBold : fonts.medium,
                     },
                   ]}
                 >
@@ -160,11 +177,11 @@ export default function LogsScreen() {
       </View>
 
       {loading && logs.length === 0 ? (
-        <View style={{ padding: spacing.md }}>
+        <View style={styles.listPad}>
           <SkeletonListCard rows={5} />
         </View>
       ) : error && logs.length === 0 ? (
-        <View style={{ padding: spacing.md }}>
+        <View style={styles.listPad}>
           <SectionError message={error} onRetry={() => fetchLogs(0, false)} />
         </View>
       ) : (
@@ -172,6 +189,7 @@ export default function LogsScreen() {
           data={logs}
           keyExtractor={(item) => item.id}
           showsVerticalScrollIndicator={false}
+          keyboardShouldPersistTaps="handled"
           refreshControl={
             <RefreshControl
               refreshing={refreshing}
@@ -181,7 +199,9 @@ export default function LogsScreen() {
           }
           onEndReached={onEndReached}
           onEndReachedThreshold={0.4}
-          contentContainerStyle={logs.length === 0 ? styles.emptyContainer : undefined}
+          contentContainerStyle={
+            logs.length === 0 ? styles.emptyContainer : styles.listContent
+          }
           ListEmptyComponent={
             <EmptyState
               title="No matching logs"
@@ -195,37 +215,94 @@ export default function LogsScreen() {
               </View>
             ) : undefined
           }
-          renderItem={({ item }) => (
-            <Pressable
-              onPress={() => router.push(`/log/${item.id}`)}
-              style={({ pressed }) => [
-                styles.row,
-                {
-                  backgroundColor: pressed ? colors.surface : colors.card,
-                  borderBottomColor: colors.separator,
-                },
-              ]}
-            >
-              <View style={styles.rowTop}>
-                <Text style={[type.label, { color: colors.text, flex: 1 }]} numberOfLines={1}>
-                  {item.model_requested}
-                </Text>
-                <StatusBadge status={item.status} />
-              </View>
-              <View style={styles.rowMeta}>
-                <Text style={[type.caption, { color: colors.textSecondary, flex: 1 }]} numberOfLines={1}>
-                  {item.application_name || "App"} · {item.provider_name || "Provider"}
-                </Text>
-                <Text style={[type.caption, { color: colors.textTertiary }]}>
-                  {item.latency_ms} ms · {item.total_tokens} tok
-                </Text>
-              </View>
-              <Text style={[type.caption, { color: colors.textTertiary, fontSize: 11 }]}>
-                {new Date(item.created_at).toLocaleString()}
-                {item.failover_occurred ? ` · Failover (${item.retry_count})` : ""}
-              </Text>
-            </Pressable>
-          )}
+          renderItem={({ item }) => {
+            const dotColor =
+              item.status === "success"
+                ? colors.success
+                : item.status === "rate_limited"
+                  ? colors.warning
+                  : colors.danger;
+
+            return (
+              <Pressable
+                onPress={() => router.push(`/log/${item.id}`)}
+                style={({ pressed }) => [
+                  styles.logCard,
+                  {
+                    backgroundColor: tileBg,
+                    opacity: pressed ? 0.72 : 1,
+                  },
+                ]}
+              >
+                <View style={styles.rowTop}>
+                  <View style={styles.titleWrap}>
+                    <View
+                      style={[styles.statusDot, { backgroundColor: dotColor }]}
+                    />
+                    <Text
+                      style={[styles.modelTitle, { color: colors.text }]}
+                      numberOfLines={1}
+                    >
+                      {item.model_requested}
+                    </Text>
+                  </View>
+
+                  <View style={styles.topRight}>
+                    <View
+                      style={[styles.latencyPill, { backgroundColor: colors.card }]}
+                    >
+                      <Text
+                        style={[
+                          styles.latencyText,
+                          { color: colors.textSecondary },
+                        ]}
+                      >
+                        {item.latency_ms}ms
+                      </Text>
+                    </View>
+                    <Ionicons
+                      name="chevron-forward"
+                      size={15}
+                      color={colors.textTertiary}
+                    />
+                  </View>
+                </View>
+
+                <View style={styles.rowMeta}>
+                  <Text
+                    style={[type.caption, { color: colors.textSecondary, flex: 1 }]}
+                    numberOfLines={1}
+                  >
+                    {item.application_name || "App"} ·{" "}
+                    {item.provider_name || "Provider"}
+                  </Text>
+                  <Text style={[styles.tokText, { color: colors.textSecondary }]}>
+                    {formatCompact(item.total_tokens)} tok
+                  </Text>
+                </View>
+
+                <View style={styles.rowFoot}>
+                  <Text style={[styles.timeText, { color: colors.textTertiary }]}>
+                    {new Date(item.created_at).toLocaleString()}
+                  </Text>
+                  <View style={styles.footBadges}>
+                    {item.http_status >= 400 ? (
+                      <Text style={[styles.errCode, { color: dotColor }]}>
+                        HTTP {item.http_status}
+                      </Text>
+                    ) : null}
+                    {item.failover_occurred ? (
+                      <Text
+                        style={[styles.failoverText, { color: colors.warning }]}
+                      >
+                        Failover ({item.retry_count})
+                      </Text>
+                    ) : null}
+                  </View>
+                </View>
+              </Pressable>
+            );
+          }}
         />
       )}
     </View>
@@ -234,42 +311,81 @@ export default function LogsScreen() {
 
 const styles = StyleSheet.create({
   safe: { flex: 1 },
-  center: { flex: 1, alignItems: "center", justifyContent: "center" },
-  filterBox: {
-    paddingHorizontal: spacing.md,
-    paddingVertical: spacing.sm,
-    gap: spacing.sm,
-    borderBottomWidth: StyleSheet.hairlineWidth,
+  headerBlock: {
+    paddingHorizontal: spacing.md + 4,
+    paddingTop: spacing.sm,
+    paddingBottom: spacing.md,
+    gap: spacing.sm + 2,
+  },
+  heroRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+  },
+  heroTitle: {
+    fontFamily: fonts.semiBold,
+    fontSize: 30,
+    lineHeight: 36,
+    letterSpacing: -0.8,
+  },
+  countPill: {
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: radius.sm,
+  },
+  countPillText: {
+    fontFamily: fonts.medium,
+    fontSize: 12,
   },
   searchBar: {
     flexDirection: "row",
     alignItems: "center",
     gap: spacing.sm,
-    height: 40,
-    paddingHorizontal: spacing.sm + 4,
-    borderRadius: radius.sm,
+    height: 42,
+    paddingHorizontal: 12,
+    borderRadius: radius.md,
   },
   searchInput: {
     flex: 1,
+    fontFamily: fonts.regular,
+    fontSize: 14,
     paddingVertical: 0,
   },
-  chipsRow: {
+  segmented: {
     flexDirection: "row",
-    gap: spacing.xs + 2,
+    borderRadius: radius.md,
+    padding: 3,
   },
-  chip: {
-    paddingHorizontal: spacing.sm + 2,
-    paddingVertical: 5,
-    borderRadius: radius.full,
-    borderWidth: StyleSheet.hairlineWidth,
+  segBtn: {
+    flex: 1,
+    alignItems: "center",
+    paddingVertical: 6,
+    borderRadius: radius.sm + 1,
   },
-  emptyContainer: { flexGrow: 1, justifyContent: "center" },
-  footerLoader: { paddingVertical: spacing.md, alignItems: "center" },
-  row: {
-    paddingHorizontal: spacing.md,
-    paddingVertical: spacing.sm + 4,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    gap: 4,
+  segText: {
+    fontSize: 13,
+  },
+  listPad: {
+    paddingHorizontal: spacing.md + 4,
+  },
+  listContent: {
+    paddingHorizontal: spacing.md + 4,
+    paddingBottom: spacing.xl * 2,
+    gap: spacing.sm + 2,
+  },
+  emptyContainer: {
+    flexGrow: 1,
+    justifyContent: "center",
+    paddingHorizontal: spacing.md + 4,
+  },
+  footerLoader: {
+    paddingVertical: spacing.md,
+    alignItems: "center",
+  },
+  logCard: {
+    borderRadius: 16,
+    padding: spacing.md - 2,
+    gap: 5,
   },
   rowTop: {
     flexDirection: "row",
@@ -277,10 +393,71 @@ const styles = StyleSheet.create({
     justifyContent: "space-between",
     gap: spacing.sm,
   },
+  titleWrap: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    flex: 1,
+  },
+  statusDot: {
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+  },
+  modelTitle: {
+    fontFamily: fonts.semiBold,
+    fontSize: 15,
+    letterSpacing: -0.2,
+    flex: 1,
+  },
+  topRight: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+  },
+  latencyPill: {
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: radius.sm - 2,
+  },
+  latencyText: {
+    fontFamily: fonts.medium,
+    fontSize: 11,
+  },
   rowMeta: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
     gap: spacing.sm,
+    marginLeft: 16,
+  },
+  tokText: {
+    fontFamily: fonts.medium,
+    fontSize: 12,
+  },
+  rowFoot: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: spacing.sm,
+    marginLeft: 16,
+    marginTop: 1,
+  },
+  timeText: {
+    fontFamily: fonts.regular,
+    fontSize: 11,
+  },
+  footBadges: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: spacing.sm,
+  },
+  errCode: {
+    fontFamily: fonts.semiBold,
+    fontSize: 11,
+  },
+  failoverText: {
+    fontFamily: fonts.semiBold,
+    fontSize: 11,
   },
 });

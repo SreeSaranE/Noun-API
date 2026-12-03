@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { LayoutChangeEvent, Pressable, StyleSheet, Text, View } from "react-native";
 import Svg, { Line, Rect } from "react-native-svg";
 import { useTheme } from "../../theme/ThemeContext";
@@ -27,6 +27,11 @@ export function MiniChart({
   const [width, setWidth] = useState(0);
   const [selectedIdx, setSelectedIdx] = useState<number | null>(null);
 
+  const bucketSignature = data.map((d) => d.bucket).join("|");
+  useEffect(() => {
+    setSelectedIdx(null);
+  }, [bucketSignature]);
+
   const onLayout = (e: LayoutChangeEvent) => {
     setWidth(e.nativeEvent.layout.width);
   };
@@ -47,10 +52,12 @@ export function MiniChart({
   const gap = count > 16 ? 3 : 6;
   const barWidth =
     width > 0 && count > 0
-      ? Math.max(4, Math.min(28, (width - gap * (count - 1)) / count))
+      ? Math.max(2, Math.min(28, (width - gap * (count - 1)) / count))
       : 10;
   const totalBarsWidth = count * barWidth + Math.max(0, count - 1) * gap;
   const startX = Math.max(0, (width - totalBarsWidth) / 2);
+  const halfGap = gap / 2;
+  const edgePad = Math.min(startX, Math.max(halfGap, 8));
 
   return (
     <View>
@@ -103,9 +110,10 @@ export function MiniChart({
                 const h = Math.max(2, (pt.primary / maxVal) * plotHeight);
                 const y = padY + plotHeight - h;
                 const isSelected = selectedIdx === idx;
+                const barOpacity = selectedIdx === null || isSelected ? 1 : 0.45;
 
                 return (
-                  <React.Fragment key={pt.bucket}>
+                  <React.Fragment key={`${pt.bucket}-${idx}`}>
                     <Rect
                       x={x}
                       y={y}
@@ -113,7 +121,7 @@ export function MiniChart({
                       height={h}
                       rx={Math.min(4, barWidth / 2)}
                       fill={colors.accent}
-                      opacity={selectedIdx === null || isSelected ? 1 : 0.45}
+                      opacity={barOpacity}
                     />
                     {pt.secondary && pt.secondary > 0 ? (
                       <Rect
@@ -123,6 +131,7 @@ export function MiniChart({
                         height={Math.max(2, (pt.secondary / maxVal) * plotHeight)}
                         rx={Math.min(4, barWidth / 2)}
                         fill={colors.danger}
+                        opacity={barOpacity}
                       />
                     ) : null}
                   </React.Fragment>
@@ -131,16 +140,30 @@ export function MiniChart({
             </Svg>
 
             <View style={StyleSheet.absoluteFill} pointerEvents="box-none">
-              <View style={{ flex: 1, flexDirection: "row" }}>
-                {data.map((pt, idx) => (
+              {data.map((pt, idx) => {
+                const x = startX + idx * (barWidth + gap);
+                const left = Math.max(0, x - (idx === 0 ? edgePad : halfGap));
+                const right = Math.min(
+                  width,
+                  x + barWidth + (idx === count - 1 ? edgePad : halfGap)
+                );
+                const hitWidth = Math.max(1, right - left);
+                const isSelected = selectedIdx === idx;
+
+                return (
                   <Pressable
-                    key={pt.bucket}
-                    style={{ flex: 1 }}
+                    key={`${pt.bucket}-${idx}`}
+                    style={[
+                      styles.barHitTarget,
+                      { left, width: hitWidth },
+                    ]}
                     onPress={() => setSelectedIdx(idx === selectedIdx ? null : idx)}
+                    accessibilityRole="button"
+                    accessibilityState={{ selected: isSelected }}
                     accessibilityLabel={`${pt.bucket}: ${pt.primary}`}
                   />
-                ))}
-              </View>
+                );
+              })}
             </View>
           </>
         ) : null}
@@ -187,6 +210,11 @@ const styles = StyleSheet.create({
   chartBox: {
     width: "100%",
     position: "relative",
+  },
+  barHitTarget: {
+    position: "absolute",
+    top: 0,
+    bottom: 0,
   },
   axisRow: {
     flexDirection: "row",
