@@ -107,21 +107,31 @@ async def test_deleted_model_hidden_from_active_analytics_and_alias_reusable(
     del_res = await client.delete(f"/api/admin/models/{stack['model_id']}", headers=headers)
     assert del_res.status_code == 204
 
-    # Active usage breakdown excludes deleted model, while timeseries & overview keep totals
+    # Active usage, overview, and logs exclude deleted model
     usage = (await client.get("/api/admin/analytics/usage?days=7", headers=headers)).json()
     assert usage["by_model"] == []
-    assert sum(pt["requests"] for pt in usage["timeseries"]) == 1
+    assert usage["timeseries"] == []
 
     ov = (await client.get("/api/admin/analytics/overview", headers=headers)).json()
-    assert ov["total_requests"] == 1
-    assert ov["total_tokens"] == 15
+    assert ov["total_requests"] == 0
+    assert ov["total_tokens"] == 0
 
-    # include_deleted=true surfaces historical deleted model
+    logs_active = (await client.get("/api/admin/logs", headers=headers)).json()
+    assert logs_active["total"] == 0
+
+    # include_deleted=true preserves full historical audit trail
+    ov_all = (
+        await client.get("/api/admin/analytics/overview?include_deleted=true", headers=headers)
+    ).json()
+    assert ov_all["total_requests"] == 1
+    assert ov_all["total_tokens"] == 15
+
     usage_all = (
         await client.get("/api/admin/analytics/usage?days=7&include_deleted=true", headers=headers)
     ).json()
     assert len(usage_all["by_model"]) == 1
     assert usage_all["by_model"][0]["label"] == "fast"
+    assert sum(pt["requests"] for pt in usage_all["timeseries"]) == 1
 
     # Re-creating a model with the same alias succeeds (partial unique index)
     recreate = await client.post(
@@ -196,23 +206,27 @@ async def test_deleted_entities_removed_from_breakdowns_while_logs_and_totals_pr
         await client.delete(f"/api/admin/providers/{stack['provider_id']}", headers=headers)
     ).status_code == 204
 
-    # Active breakdowns are clean (no 'unknown', no 'none', no deleted entities)
+    # Active breakdowns, timeseries, overview, and logs exclude deleted entities
     usage = (await client.get("/api/admin/analytics/usage?days=7", headers=headers)).json()
     assert usage["by_provider"] == []
     assert usage["by_application"] == []
     assert usage["by_key"] == []
     assert usage["by_model"] == []
-    assert sum(pt["requests"] for pt in usage["timeseries"]) == 1
+    assert usage["timeseries"] == []
 
-    # Overview retains historical totals and updates active counts to 0
     ov = (await client.get("/api/admin/analytics/overview", headers=headers)).json()
-    assert ov["total_requests"] == 1
+    assert ov["total_requests"] == 0
     assert ov["active_providers"] == 0
     assert ov["active_applications"] == 0
     assert ov["active_keys"] == 0
 
-    # Historical logs still preserve original names (not wiped to null)
-    logs_res = (await client.get("/api/admin/logs", headers=headers)).json()
+    logs_active = (await client.get("/api/admin/logs", headers=headers)).json()
+    assert logs_active["total"] == 0
+
+    # Historical logs with include_deleted=true still preserve original names
+    logs_res = (
+        await client.get("/api/admin/logs?include_deleted=true", headers=headers)
+    ).json()
     assert logs_res["total"] == 1
     assert logs_res["items"][0]["application_name"] == "OldApp"
     assert logs_res["items"][0]["provider_name"] == "Google"
@@ -268,9 +282,9 @@ async def test_failed_upstream_request_attributes_key_and_rejections_omit_unknow
     assert r_404.status_code == 404
 
     usage = (await client.get("/api/admin/analytics/usage?days=7", headers=headers)).json()
-    # Both requests appear in timeseries
-    assert sum(pt["requests"] for pt in usage["timeseries"]) == 2
-    assert sum(pt["errors"] for pt in usage["timeseries"]) == 2
+    # Active view includes the upstream 400 on active model/provider/key, excludes unrouted 404
+    assert sum(pt["requests"] for pt in usage["timeseries"]) == 1
+    assert sum(pt["errors"] for pt in usage["timeseries"]) == 1
 
     # Key breakdown attributes the upstream 400 error to UpstreamKeyA (no 'none' bucket)
     assert len(usage["by_key"]) == 1
@@ -282,3 +296,9 @@ async def test_failed_upstream_request_attributes_key_and_rejections_omit_unknow
     assert len(usage["by_provider"]) == 1
     assert usage["by_provider"][0]["label"] == "NVIDIA"
     assert usage["by_provider"][0]["errors"] == 1
+
+    # Full audit view (include_deleted=true) still contains both requests
+    usage_all = (
+        await client.get("/api/admin/analytics/usage?days=7&include_deleted=true", headers=headers)
+    ).json()
+    assert sum(pt["requests"] for pt in usage_all["timeseries"]) == 2

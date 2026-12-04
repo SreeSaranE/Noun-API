@@ -7,6 +7,7 @@ from app.core.security import get_current_admin
 from app.db.base import utc_now
 from app.db.models import Setting, User
 from app.db.session import get_db
+from app.gateway.cache import settings_cache
 
 router = APIRouter(prefix="/api/admin/settings", tags=["admin-settings"])
 
@@ -77,4 +78,5 @@ async def update_global_settings(
             row.updated_at = now
 
     await db.commit()
+    settings_cache.delete("gateway_runtime")
     return await get_global_settings(_, db)

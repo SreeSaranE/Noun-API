@@ -29,11 +29,21 @@ def test_production_rejects_default_secrets():
     with pytest.raises(ValueError, match="master_encryption_key".upper()):
         Settings(_env_file=None, environment="production")
 
+    with pytest.raises(ValueError, match="CLIENT_KEY_PEPPER"):
+        Settings(
+            _env_file=None,
+            environment="staging",
+            master_encryption_key="a" * 32,
+            client_key_pepper="replace-with-strong-pepper-value-32chars",
+            jwt_secret_key="c" * 32,
+        )
+
     prod = Settings(
+        _env_file=None,
         environment="production",
         master_encryption_key="prod-master-key-32-bytes-minimum",
-        client_key_pepper="prod-pepper-secret",
-        jwt_secret_key="prod-jwt-secret",
+        client_key_pepper="prod-pepper-secret-32-bytes-min!",
+        jwt_secret_key="prod-jwt-secret-32-bytes-minimum",
     )
     assert prod.is_production is True
 

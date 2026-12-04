@@ -6,7 +6,7 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import load_only
 
-from app.core.label_maps import get_label_maps
+from app.core.label_maps import build_active_request_filters, get_label_maps
 from app.core.security import get_current_admin
 from app.db.models import RequestAttempt, RequestLog, User
 from app.db.session import get_db
@@ -107,6 +107,7 @@ async def list_request_logs(
     provider_key_id: str | None = None,
     status_filter: str | None = Query(default=None, alias="status"),
     search: str | None = None,
+    include_deleted: bool = Query(default=False),
     _: User = Depends(get_current_admin),
     db: AsyncSession = Depends(get_db),
 ) -> RequestLogPageResponse:
@@ -140,6 +141,8 @@ async def list_request_logs(
     count_stmt = select(func.count(RequestLog.id))
 
     filters = []
+    if not include_deleted:
+        filters.extend(await build_active_request_filters(db))
     if application_id:
         filters.append(RequestLog.application_id == application_id)
     if provider_id:

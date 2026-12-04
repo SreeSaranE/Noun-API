@@ -1,3 +1,4 @@
+import asyncio
 import ipaddress
 import socket
 from urllib.parse import urlparse
@@ -44,6 +45,9 @@ def validate_provider_base_url(url: str) -> str:
     if parsed.username or parsed.password:
         raise ValueError("base_url must not contain embedded credentials")
 
+    if parsed.query or parsed.fragment:
+        raise ValueError("base_url must not contain query parameters or fragments")
+
     hostname = (parsed.hostname or "").strip().lower().rstrip(".")
     if not hostname:
         raise ValueError("base_url must include a valid hostname")
@@ -65,7 +69,9 @@ def validate_provider_base_url(url: str) -> str:
     port = parsed.port or (443 if parsed.scheme.lower() == "https" else 80)
     try:
         addr_infos = socket.getaddrinfo(hostname, port, type=socket.SOCK_STREAM)
-    except socket.gaierror:
+    except socket.gaierror as exc:
+        if get_settings().environment in ("production", "staging"):
+            raise ValueError("base_url hostname could not be resolved") from exc
         return cleaned
 
     for info in addr_infos:
@@ -81,3 +87,8 @@ def validate_provider_base_url(url: str) -> str:
             raise ValueError("base_url resolves to a disallowed internal IP address")
 
     return cleaned
+
+
+async def validate_provider_base_url_async(url: str) -> str:
+    """Async wrapper running DNS-backed SSRF validation off the event loop."""
+    return await asyncio.to_thread(validate_provider_base_url, url)

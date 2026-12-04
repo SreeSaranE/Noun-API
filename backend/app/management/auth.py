@@ -1,3 +1,4 @@
+import ipaddress
 import time
 from collections import defaultdict, deque
 
@@ -7,13 +8,15 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.config import get_settings
 from app.core.security import (
     create_access_token,
     get_current_admin,
     hash_password,
     verify_password,
 )
-from app.db.models import User
+from app.db.base import utc_now
+from app.db.models import Setting, User
 from app.db.session import get_db
 
 router = APIRouter(prefix="/api/admin/auth", tags=["admin-auth"])
@@ -27,11 +30,32 @@ class _AuthRateLimiter:
         self.window_seconds = window_seconds
         self._attempts: dict[str, deque[float]] = defaultdict(deque)
 
+    @staticmethod
+    def _is_trusted_proxy(
+        ip_str: str, networks: list[ipaddress.IPv4Network | ipaddress.IPv6Network]
+    ) -> bool:
+        if not networks:
+            return False
+        try:
+            addr = ipaddress.ip_address(ip_str)
+        except ValueError:
+            return False
+        return any(addr in net for net in networks)
+
     def _client_key(self, request: Request, suffix: str = "") -> str:
-        forwarded = request.headers.get("x-forwarded-for", "")
-        ip = forwarded.split(",")[0].strip() if forwarded else ""
-        if not ip:
-            ip = request.client.host if request.client else "unknown"
+        direct_ip = request.client.host if request.client else "unknown"
+        ip = direct_ip
+        networks = get_settings().trusted_proxy_networks
+        if networks and self._is_trusted_proxy(direct_ip, networks):
+            forwarded = request.headers.get("x-forwarded-for", "")
+            hops = [h.strip() for h in forwarded.split(",") if h.strip()]
+            for hop in reversed(hops):
+                if not self._is_trusted_proxy(hop, networks):
+                    ip = hop
+                    break
+            else:
+                if hops:
+                    ip = hops[0]
         return f"{ip}:{suffix}" if suffix else ip
 
     def check_and_record(self, request: Request, suffix: str = "") -> None:
@@ -119,7 +143,13 @@ async def setup_admin(
         role="admin",
         is_active=True,
     )
-    db.add(user)
+    # Singleton marker enforces single-admin setup atomically under concurrent requests
+    setup_marker = Setting(
+        key="admin_setup_initialized",
+        value={"initialized": True},
+        updated_at=utc_now(),
+    )
+    db.add_all([user, setup_marker])
     try:
         await db.commit()
     except IntegrityError as exc:

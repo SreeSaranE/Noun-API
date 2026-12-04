@@ -31,6 +31,7 @@ async def warmup_gateway() -> None:
                         ApplicationKey.is_active.is_(True),
                         ApplicationKey.revoked_at.is_(None),
                         Application.is_active.is_(True),
+                        Application.deleted_at.is_(None),
                     )
                 )
             ).all()
@@ -50,7 +51,12 @@ async def warmup_gateway() -> None:
                         Provider.name.label("provider_name"),
                     )
                     .join(Provider, Model.provider_id == Provider.id)
-                    .where(Model.is_enabled.is_(True), Provider.is_enabled.is_(True))
+                    .where(
+                        Model.is_enabled.is_(True),
+                        Model.deleted_at.is_(None),
+                        Provider.is_enabled.is_(True),
+                        Provider.deleted_at.is_(None),
+                    )
                 )
             ).all()
             models_cache.set(
@@ -72,9 +78,13 @@ async def warmup_gateway() -> None:
             # Pre-load provider keys grouped by provider_id
             key_rows = (
                 await db.execute(
-                    select(ProviderKey).order_by(
-                        ProviderKey.priority.asc(), ProviderKey.created_at.asc()
+                    select(ProviderKey)
+                    .join(Provider, ProviderKey.provider_id == Provider.id)
+                    .where(
+                        ProviderKey.deleted_at.is_(None),
+                        Provider.deleted_at.is_(None),
                     )
+                    .order_by(ProviderKey.priority.asc(), ProviderKey.created_at.asc())
                 )
             ).scalars().all()
             keys_by_provider: dict[str, list[ProviderKey]] = {}

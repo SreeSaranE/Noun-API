@@ -9,7 +9,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.crypto import decrypt_api_key, encrypt_api_key, mask_api_key
 from app.core.security import get_current_admin
-from app.core.url_safety import validate_provider_base_url
+from app.core.url_safety import (
+    validate_provider_base_url,
+    validate_provider_base_url_async,
+)
 from app.db.base import utc_now
 from app.db.models import Model, Provider, ProviderKey, RoutingPolicy, User
 from app.db.session import get_db
@@ -403,7 +406,7 @@ async def test_provider_key(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Provider not found")
 
     try:
-        safe_base_url = validate_provider_base_url(provider.base_url)
+        safe_base_url = await validate_provider_base_url_async(provider.base_url)
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
 
@@ -462,7 +465,7 @@ async def list_available_provider_models(
             return cached
 
     try:
-        safe_base_url = validate_provider_base_url(provider.base_url)
+        safe_base_url = await validate_provider_base_url_async(provider.base_url)
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
 

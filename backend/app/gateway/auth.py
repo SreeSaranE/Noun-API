@@ -7,7 +7,12 @@ from app.core.crypto import hash_client_api_key
 from app.db.base import utc_now
 from app.db.models import Application, ApplicationKey
 from app.db.session import get_db
-from app.gateway.cache import app_touch_cache, auth_cache, is_cache_hit
+from app.gateway.cache import (
+    app_touch_cache,
+    auth_cache,
+    auth_negative_cache,
+    is_cache_hit,
+)
 
 _gateway_bearer = HTTPBearer(auto_error=False)
 
@@ -71,12 +76,12 @@ async def authenticate_application(
     key_hash = hash_client_api_key(raw_key)
     cached = auth_cache.get(key_hash)
     if is_cache_hit(cached):
-        if cached is None:
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail={"error": {"message": "Invalid API key", "type": "authentication_error"}},
-            )
         return cached
+    if is_cache_hit(auth_negative_cache.get(key_hash)):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail={"error": {"message": "Invalid API key", "type": "authentication_error"}},
+        )
 
     stmt = (
         select(ApplicationKey, Application)
@@ -85,7 +90,7 @@ async def authenticate_application(
     )
     row = (await db.execute(stmt)).first()
     if row is None:
-        auth_cache.set(key_hash, None, ttl=10.0)
+        auth_negative_cache.set(key_hash, True, ttl=10.0)
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail={"error": {"message": "Invalid API key", "type": "authentication_error"}},

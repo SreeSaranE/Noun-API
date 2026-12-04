@@ -1,3 +1,4 @@
+import ipaddress
 from functools import lru_cache
 from typing import Literal
 
@@ -37,8 +38,9 @@ class Settings(BaseSettings):
     jwt_algorithm: str = "HS256"
     jwt_expire_minutes: int = 1440
 
-    # CORS
+    # CORS & Proxy trust
     frontend_origins: str = "http://localhost:5173,http://127.0.0.1:5173"
+    trusted_proxies: str = ""
 
     # Gateway defaults
     gateway_default_timeout_seconds: float = 60.0
@@ -57,19 +59,35 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def validate_production_secrets(self) -> "Settings":
-        """Reject insecure default secrets when running in production."""
-        if self.environment == "production":
+        """Reject weak or placeholder secrets when running in staging or production."""
+        if self.environment in ("production", "staging"):
             for field_name in ("master_encryption_key", "client_key_pepper", "jwt_secret_key"):
-                val = getattr(self, field_name)
-                if not val or val.startswith("dev-insecure-"):
+                val = (getattr(self, field_name) or "").strip()
+                if len(val) < 32 or val.startswith(("dev-insecure-", "replace-with-")):
                     raise ValueError(
-                        f"Production environment requires a custom '{field_name.upper()}'"
+                        f"{self.environment.capitalize()} environment requires a strong custom "
+                        f"'{field_name.upper()}' (>= 32 chars)"
                     )
         return self
 
     @property
     def cors_origins_list(self) -> list[str]:
         return [origin.strip() for origin in self.frontend_origins.split(",") if origin.strip()]
+
+    @property
+    def trusted_proxy_networks(
+        self,
+    ) -> list[ipaddress.IPv4Network | ipaddress.IPv6Network]:
+        networks: list[ipaddress.IPv4Network | ipaddress.IPv6Network] = []
+        for entry in self.trusted_proxies.split(","):
+            raw = entry.strip()
+            if not raw:
+                continue
+            try:
+                networks.append(ipaddress.ip_network(raw, strict=False))
+            except ValueError:
+                continue
+        return networks
 
     @property
     def is_production(self) -> bool:

@@ -1,5 +1,5 @@
 import fnmatch
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from fastapi import HTTPException, status
 from sqlalchemy import select
@@ -97,6 +97,68 @@ def _check_app_permissions(
         )
 
 
+def _is_target_allowed(
+    app: Application,
+    provider: Provider,
+    model_requested: str,
+    upstream_model: str,
+    *,
+    model_alias: str | None = None,
+    is_substituted: bool = False,
+) -> bool:
+    if (
+        app.allowed_providers
+        and provider.id not in app.allowed_providers
+        and provider.name not in app.allowed_providers
+    ):
+        return False
+    if not app.allowed_models:
+        return True
+    if is_substituted:
+        return (
+            upstream_model in app.allowed_models
+            or (model_alias is not None and model_alias in app.allowed_models)
+        )
+    return (
+        model_requested in app.allowed_models
+        or upstream_model in app.allowed_models
+        or (model_alias is not None and model_alias in app.allowed_models)
+    )
+
+
+def _scope_route_for_app(
+    route: ResolvedRoute,
+    app: Application,
+    model_requested: str,
+    gw_settings: GatewayRuntimeSettings,
+) -> ResolvedRoute:
+    """Return a per-request ResolvedRoute with fallback targets filtered by app permissions."""
+    _check_app_permissions(app, route.provider, model_requested, route.upstream_model)
+    allowed_targets = [
+        t
+        for t in route.fallback_targets
+        if _is_target_allowed(
+            app,
+            t.provider,
+            model_requested,
+            t.upstream_model,
+            model_alias=t.model_record.alias if t.model_record else None,
+            is_substituted=t.upstream_model != route.upstream_model,
+        )
+    ]
+    allowed_providers = [
+        p
+        for p in route.fallback_providers
+        if _is_target_allowed(app, p, model_requested, route.upstream_model)
+    ]
+    return replace(
+        route,
+        fallback_targets=allowed_targets,
+        fallback_providers=allowed_providers,
+        gw_settings=gw_settings,
+    )
+
+
 async def resolve_route(
     model_requested: str,
     app: Application,
@@ -106,11 +168,7 @@ async def resolve_route(
     gw_settings = await get_gateway_runtime_settings(db)
     cached_route = route_cache.get(model_requested)
     if is_cache_hit(cached_route):
-        _check_app_permissions(
-            app, cached_route.provider, model_requested, cached_route.upstream_model
-        )
-        cached_route.gw_settings = gw_settings
-        return cached_route
+        return _scope_route_for_app(cached_route, app, model_requested, gw_settings)
 
     model_record: Model | None = None
     provider: Provider | None = None
@@ -191,15 +249,27 @@ async def resolve_route(
             provider = matched_provider
             upstream_model = model_record.upstream_name
 
-    # 4. Check routing policies
+    # 4. Check routing policies (most specific pattern wins, then oldest created_at)
     policy: RoutingPolicy | None = None
     policies_res = await db.execute(
-        select(RoutingPolicy).where(RoutingPolicy.is_enabled.is_(True))
+        select(RoutingPolicy)
+        .where(RoutingPolicy.is_enabled.is_(True))
+        .order_by(RoutingPolicy.created_at.asc())
     )
-    for candidate in policies_res.scalars().all():
-        if fnmatch.fnmatch(model_requested, candidate.model_pattern):
-            policy = candidate
-            break
+    matched_policies = [
+        candidate
+        for candidate in policies_res.scalars().all()
+        if fnmatch.fnmatch(model_requested, candidate.model_pattern)
+    ]
+    if matched_policies:
+        matched_policies.sort(
+            key=lambda p: (
+                any(ch in p.model_pattern for ch in "*?["),
+                -sum(1 for ch in p.model_pattern if ch not in "*?[]"),
+                p.created_at,
+            )
+        )
+        policy = matched_policies[0]
 
     if provider is None and policy is not None:
         candidate_provider = await db.get(Provider, policy.primary_provider_id)
@@ -295,5 +365,4 @@ async def resolve_route(
         gw_settings=gw_settings,
     )
     route_cache.set(model_requested, resolved)
-    _check_app_permissions(app, resolved.provider, model_requested, upstream_model)
-    return resolved
+    return _scope_route_for_app(resolved, app, model_requested, gw_settings)
