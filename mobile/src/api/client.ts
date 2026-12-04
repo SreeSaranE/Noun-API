@@ -32,7 +32,12 @@ async function getSecureItem(key: string): Promise<string | null> {
       return null;
     }
   }
-  return SecureStore.getItemAsync(key);
+  try {
+    return await SecureStore.getItemAsync(key);
+  } catch {
+    await SecureStore.deleteItemAsync(key).catch(() => {});
+    return null;
+  }
 }
 
 async function setSecureItem(key: string, value: string | null): Promise<void> {
@@ -104,17 +109,21 @@ export async function checkServerAvailable(url?: string, timeoutMs = 8000): Prom
 
 export async function getStoredServerUrl(): Promise<string> {
   if (memoryBaseUrl !== null) return memoryBaseUrl;
-  const saved = await getSecureItem(SERVER_URL_KEY);
-  const resolved = (saved || DEFAULT_API_URL).replace(/\/+$/, "");
+  const saved = (await getSecureItem(SERVER_URL_KEY))?.trim();
+  const validated = saved ? validateServerUrl(saved) : null;
+  const resolved = validated?.url ?? DEFAULT_API_URL;
   memoryBaseUrl = resolved;
   return resolved;
 }
 
 export async function setStoredServerUrl(url: string): Promise<string> {
-  const normalized = url.trim().replace(/\/+$/, "");
-  memoryBaseUrl = normalized;
-  await setSecureItem(SERVER_URL_KEY, normalized);
-  return normalized;
+  const validated = validateServerUrl(url);
+  if (!validated.url) {
+    throw new Error(validated.error || "Invalid server URL.");
+  }
+  memoryBaseUrl = validated.url;
+  await setSecureItem(SERVER_URL_KEY, validated.url);
+  return validated.url;
 }
 
 export class ApiError extends Error {
@@ -141,7 +150,12 @@ export async function apiRequest<T>(
 ): Promise<T> {
   const { auth = true, timeoutMs = 15000, signal: externalSignal, ...fetchOptions } = options;
   const storedBaseUrl = await getStoredServerUrl();
-  const baseUrl = (overrideBaseUrl || storedBaseUrl).replace(/\/+$/, "");
+  const rawBaseUrl = (overrideBaseUrl || storedBaseUrl).replace(/\/+$/, "");
+  const validated = validateServerUrl(rawBaseUrl);
+  if (!validated.url) {
+    throw new ApiError(0, validated.error || "Invalid server URL.");
+  }
+  const baseUrl = validated.url;
   const canAttachAuth = shouldAttachAuthToken(auth, storedBaseUrl, overrideBaseUrl);
   const token = canAttachAuth ? await getStoredToken() : null;
 

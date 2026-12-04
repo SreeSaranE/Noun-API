@@ -89,6 +89,7 @@ export default function ProvidersScreen() {
       setModalOpen(false);
       pushToast("Provider added", "success");
       invalidateApiCache("/api/admin/providers");
+      invalidateApiCache("/api/admin/analytics");
       loadData(true);
     } catch (err: any) {
       pushToast(err.message || "Failed to create provider", "error");

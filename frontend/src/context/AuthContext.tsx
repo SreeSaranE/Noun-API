@@ -4,6 +4,7 @@ import React, {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from "react";
 import { clearApiCache } from "../api/cache";
@@ -42,9 +43,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [setupRequired, setSetupRequired] = useState(false);
   const [loading, setLoading] = useState(!hasSavedAuth);
   const [offline, setOffline] = useState(false);
+  const sessionGenRef = useRef(0);
+  const verifyAbortRef = useRef<AbortController | null>(null);
 
   useEffect(() => {
     return onUnauthorized(() => {
+      sessionGenRef.current += 1;
+      verifyAbortRef.current?.abort();
       setStoredToken(null);
       setStoredUser(null);
       setUser(null);
@@ -63,11 +68,17 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const verifySession = useCallback(async () => {
+    verifyAbortRef.current?.abort();
+    const controller = new AbortController();
+    verifyAbortRef.current = controller;
+    const gen = sessionGenRef.current;
+
     try {
       const status = await apiRequest<{ setup_required: boolean }>(
         "/api/admin/auth/status",
-        { auth: false }
+        { auth: false, signal: controller.signal }
       );
+      if (gen !== sessionGenRef.current) return;
       setSetupRequired(status.setup_required);
       setOffline(false);
       if (status.setup_required) {
@@ -76,11 +87,16 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         setStoredUser(null);
         setUser(null);
       } else if (getStoredToken()) {
-        const me = await apiRequest<AdminUser>("/api/admin/auth/me");
+        const me = await apiRequest<AdminUser>("/api/admin/auth/me", {
+          signal: controller.signal,
+        });
+        if (gen !== sessionGenRef.current) return;
         setStoredUser(me);
         setUser(me);
       }
     } catch (err) {
+      if (err instanceof ApiError && err.isAborted) return;
+      if (gen !== sessionGenRef.current) return;
       if (err instanceof ApiError && (err.status === 401 || err.status === 403)) {
         clearApiCache();
         setStoredToken(null);
@@ -91,12 +107,17 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         setOffline(true);
       }
     } finally {
-      setLoading(false);
+      if (gen === sessionGenRef.current) {
+        setLoading(false);
+      }
     }
   }, []);
 
   useEffect(() => {
     verifySession();
+    return () => {
+      verifyAbortRef.current?.abort();
+    };
   }, [verifySession]);
 
   const login = useCallback(async (email: string, password: string) => {
@@ -104,12 +125,15 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       "/api/admin/auth/login",
       { method: "POST", body: JSON.stringify({ email, password }), auth: false }
     );
+    sessionGenRef.current += 1;
+    verifyAbortRef.current?.abort();
     clearApiCache();
     setStoredToken(res.access_token);
     setStoredUser(res.user);
     setUser(res.user);
     setSetupRequired(false);
     setOffline(false);
+    setLoading(false);
   }, []);
 
   const setup = useCallback(async (email: string, password: string) => {
@@ -117,20 +141,26 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       "/api/admin/auth/setup",
       { method: "POST", body: JSON.stringify({ email, password }), auth: false }
     );
+    sessionGenRef.current += 1;
+    verifyAbortRef.current?.abort();
     clearApiCache();
     setStoredToken(res.access_token);
     setStoredUser(res.user);
     setUser(res.user);
     setSetupRequired(false);
     setOffline(false);
+    setLoading(false);
   }, []);
 
   const logout = useCallback(() => {
+    sessionGenRef.current += 1;
+    verifyAbortRef.current?.abort();
     clearApiCache();
     setStoredToken(null);
     setStoredUser(null);
     setUser(null);
     setOffline(false);
+    setLoading(false);
   }, []);
 
   const value = useMemo<AuthContextValue>(

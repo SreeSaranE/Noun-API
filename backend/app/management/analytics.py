@@ -1,12 +1,11 @@
-import asyncio
 from datetime import timedelta
 
 from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel
 from sqlalchemy import case, func, select
-from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
+from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.label_maps import get_label_maps
+from app.core.label_maps import build_active_request_filters, get_label_maps
 from app.core.security import get_current_admin
 from app.db.base import utc_now
 from app.db.models import Application, Model, Provider, ProviderKey, RequestLog, User
@@ -55,10 +54,11 @@ class UsageAnalyticsResponse(BaseModel):
 
 @router.get("/overview", response_model=OverviewStatsResponse)
 async def get_overview(
+    include_deleted: bool = Query(default=False),
     _: User = Depends(get_current_admin),
     db: AsyncSession = Depends(get_db),
 ) -> OverviewStatsResponse:
-    req_agg = select(
+    req_agg_stmt = select(
         func.count(RequestLog.id).label("total_requests"),
         func.coalesce(
             func.sum(case((RequestLog.status == "success", 1), else_=0)), 0
@@ -69,7 +69,11 @@ async def get_overview(
         func.coalesce(func.sum(RequestLog.total_tokens), 0).label("total_tokens"),
         func.coalesce(func.sum(RequestLog.estimated_cost), 0.0).label("estimated_cost"),
         func.coalesce(func.avg(RequestLog.latency_ms), 0.0).label("avg_latency_ms"),
-    ).subquery()
+    )
+    if not include_deleted:
+        active_filters = await build_active_request_filters(db)
+        req_agg_stmt = req_agg_stmt.where(*active_filters)
+    req_agg = req_agg_stmt.subquery()
 
     stmt = select(
         req_agg.c.total_requests,
@@ -269,6 +273,8 @@ async def get_usage_analytics(
 ) -> UsageAnalyticsResponse:
     since = utc_now() - timedelta(days=days)
     filters = [RequestLog.created_at >= since]
+    if not include_deleted:
+        filters.extend(await build_active_request_filters(db))
     if application_id:
         filters.append(RequestLog.application_id == application_id)
     if provider_id:
@@ -303,56 +309,6 @@ async def get_usage_analytics(
     )
     apps, providers, keys = await get_label_maps(db, include_deleted=include_deleted)
     only_known = not include_deleted
-
-    if dialect_name == "postgresql":
-        async_bind = AsyncEngine(db.get_bind())
-
-        async def _run_ts() -> list[TimeSeriesPoint]:
-            async with AsyncSession(bind=async_bind, expire_on_commit=False) as s:
-                rows = (await s.execute(ts_stmt)).all()
-            return [
-                TimeSeriesPoint(
-                    bucket=str(row.bucket),
-                    requests=int(row.requests or 0),
-                    errors=int(row.errors or 0),
-                    tokens=int(row.tokens or 0),
-                    avg_latency_ms=round(float(row.avg_latency_ms or 0.0), 2),
-                )
-                for row in rows
-            ]
-
-        async def _run_bd(col, default_id: str, lookup: dict[str, str] | None = None):
-            async with AsyncSession(bind=async_bind, expire_on_commit=False) as s:
-                return await _query_breakdown(
-                    s,
-                    col,
-                    filters,
-                    err_expr,
-                    default_id,
-                    lookup,
-                    only_known_ids=only_known,
-                )
-
-        async def _run_model_bd() -> list[BreakdownItem]:
-            async with AsyncSession(bind=async_bind, expire_on_commit=False) as s:
-                return await _query_model_breakdown(
-                    s, filters, err_expr, include_deleted=include_deleted
-                )
-
-        timeseries, by_provider, by_application, by_model, by_key = await asyncio.gather(
-            _run_ts(),
-            _run_bd(RequestLog.provider_id, "unknown", providers),
-            _run_bd(RequestLog.application_id, "unknown", apps),
-            _run_model_bd(),
-            _run_bd(RequestLog.provider_key_id, "none", keys),
-        )
-        return UsageAnalyticsResponse(
-            timeseries=timeseries,
-            by_provider=by_provider,
-            by_application=by_application,
-            by_model=by_model,
-            by_key=by_key,
-        )
 
     ts_rows = (await db.execute(ts_stmt)).all()
     timeseries = [

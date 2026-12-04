@@ -1,7 +1,9 @@
+import asyncio
 import logging
 import time
 import uuid
 from collections.abc import AsyncIterator
+from contextlib import suppress
 from datetime import UTC, timedelta
 from typing import Any
 
@@ -13,6 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
 from app.core.crypto import decrypt_api_key
 from app.core.runtime_settings import get_gateway_runtime_settings
+from app.core.url_safety import validate_provider_base_url_async
 from app.db.base import utc_now
 from app.db.models import (
     Application,
@@ -252,6 +255,17 @@ async def execute_chat_completion(
         if _is_circuit_open(provider):
             continue
 
+        try:
+            safe_base_url = await validate_provider_base_url_async(provider.base_url)
+        except ValueError as exc:
+            last_error = ProviderError(
+                http_status=502,
+                category="provider_unavailable",
+                message=f"Provider URL blocked: {exc}",
+                is_key_specific=False,
+            )
+            continue
+
         adapter = get_provider_adapter(provider.adapter_type)
         strategy = route.strategy_override or provider.key_selection_strategy
 
@@ -269,12 +283,20 @@ async def execute_chat_completion(
             key.last_used_at = utc_now()
 
             attempt_start = time.perf_counter()
-            raw_key = decrypt_api_key(key.encrypted_key)
 
             try:
+                try:
+                    raw_key = decrypt_api_key(key.encrypted_key)
+                except Exception as exc:
+                    raise ProviderError(
+                        http_status=502,
+                        category="invalid_key",
+                        message=f"Failed to decrypt upstream API key: {type(exc).__name__}",
+                        is_key_specific=True,
+                    ) from exc
                 result = await adapter.chat_completion(
                     http,
-                    provider.base_url,
+                    safe_base_url,
                     raw_key,
                     target_model,
                     payload,
@@ -498,6 +520,17 @@ async def prepare_stream_and_execute(
         if _is_circuit_open(provider):
             continue
 
+        try:
+            safe_base_url = await validate_provider_base_url_async(provider.base_url)
+        except ValueError as exc:
+            last_error = ProviderError(
+                http_status=502,
+                category="provider_unavailable",
+                message=f"Provider URL blocked: {exc}",
+                is_key_specific=False,
+            )
+            continue
+
         adapter = get_provider_adapter(provider.adapter_type)
         strategy = route.strategy_override or provider.key_selection_strategy
 
@@ -513,13 +546,21 @@ async def prepare_stream_and_execute(
             attempt_num += 1
             key.total_requests += 1
             key.last_used_at = utc_now()
-            raw_key = decrypt_api_key(key.encrypted_key)
             attempt_start = time.perf_counter()
 
             try:
+                try:
+                    raw_key = decrypt_api_key(key.encrypted_key)
+                except Exception as exc:
+                    raise ProviderError(
+                        http_status=502,
+                        category="invalid_key",
+                        message=f"Failed to decrypt upstream API key: {type(exc).__name__}",
+                        is_key_specific=True,
+                    ) from exc
                 candidate_gen = adapter.stream_chat_completion(
                     http_client,
-                    provider.base_url,
+                    safe_base_url,
                     raw_key,
                     target_model,
                     payload,
@@ -693,6 +734,12 @@ async def prepare_stream_and_execute(
                     if chunk.usage:
                         latest_usage = chunk.usage
                     yield chunk.sse_line
+        except (asyncio.CancelledError, GeneratorExit):
+            stream_status = "error"
+            stream_http = 499
+            stream_err_type = "client_disconnected"
+            stream_err_msg = "Client disconnected during stream"
+            raise
         except Exception as exc:
             stream_status = "error"
             stream_http = 502
@@ -703,6 +750,9 @@ async def prepare_stream_and_execute(
             total_ms = int((time.perf_counter() - started) * 1000)
             increment_daily_quota_cache(app_id, latest_usage.total_tokens)
             with CancelScope(shield=True):
+                if stream_gen is not None and hasattr(stream_gen, "aclose"):
+                    with suppress(Exception):
+                        await stream_gen.aclose()
                 try:
                     async with AsyncSession(bind=async_bind, expire_on_commit=False) as log_db:
                         if stream_status == "success":

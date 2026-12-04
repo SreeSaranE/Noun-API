@@ -17,7 +17,12 @@ COPY alembic ./alembic
 COPY certs ./certs
 COPY app ./app
 
-RUN python -m compileall -q /app/app
+RUN python -m compileall -q /app/app && \
+    addgroup --system appgroup && \
+    adduser --system --ingroup appgroup --no-create-home appuser && \
+    chown -R appuser:appgroup /app
+
+USER appuser
 
 EXPOSE 8000
 

@@ -9,7 +9,8 @@ It acts as a single OpenAI-compatible control point for your applications, handl
 ## Architecture
 
 - **Backend (`backend/`)**: Python 3.12+, FastAPI, async SQLAlchemy 2.0 + `asyncpg`, Alembic, `httpx`, AES-256-GCM key encryption, Argon2id + JWT admin auth.
-- **Frontend (`frontend/`)**: React 18, TypeScript, Vite, Tailwind CSS v4, Recharts.
+- **Frontend (`frontend/`)**: React 18, TypeScript, Vite, Tailwind CSS v4.
+- **Mobile (`mobile/`)**: Expo / React Native (Expo Router), TypeScript, `expo-secure-store`.
 - **Providers**: Extensible `BaseProviderAdapter` interface with built-in **Google AI Studio (Gemini)** and **NVIDIA NIM** adapters.
 
 ---
@@ -49,10 +50,7 @@ It acts as a single OpenAI-compatible control point for your applications, handl
    ```bash
    docker compose up -d --build
    ```
-   To also start optional Redis:
-   ```bash
-   docker compose --profile redis up -d --build
-   ```
+   > **Note:** Gateway caches and rate limiters are currently in-process (single-worker deployment).
 3. Access:
    - Backend API & Swagger docs: `http://localhost:8000/docs`
    - Health check: `http://localhost:8000/health/ready`

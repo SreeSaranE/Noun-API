@@ -165,6 +165,7 @@ export function ProviderDetailPage() {
         { method: "POST" }
       );
       invalidateApiCache("/api/admin/keys");
+      invalidateApiCache("/api/admin/analytics");
       pushToast(res.message, res.valid ? "success" : "error");
       await loadData(true);
     } catch (err) {
@@ -179,6 +180,7 @@ export function ProviderDetailPage() {
     try {
       await apiRequest(`/api/admin/keys/${keyId}/reset`, { method: "POST" });
       invalidateApiCache("/api/admin/keys");
+      invalidateApiCache("/api/admin/analytics");
       pushToast("Key status reset to active", "success");
       await loadData(true);
     } catch (err) {
@@ -217,6 +219,7 @@ export function ProviderDetailPage() {
       invalidateApiCache("/api/admin/providers");
       invalidateApiCache("/api/admin/keys");
       invalidateApiCache("/api/admin/models");
+      invalidateApiCache("/api/admin/routing");
       invalidateApiCache("/api/admin/analytics");
       pushToast("Provider deleted", "info");
       navigate("/providers", { replace: true });

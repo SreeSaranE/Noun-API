@@ -129,6 +129,7 @@ export default function ApplicationsScreen() {
       setModalOpen(false);
       pushToast("Application created", "success");
       invalidateApiCache("/api/admin/applications");
+      invalidateApiCache("/api/admin/analytics");
       loadApps(true);
     } catch (err: unknown) {
       pushToast(getErrorMessage(err, "Failed to create application"), "error");

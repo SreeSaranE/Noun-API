@@ -89,6 +89,7 @@ export function ApplicationsPage() {
         }),
       });
       invalidateApiCache("/api/admin/applications");
+      invalidateApiCache("/api/admin/analytics");
       setCreateOpen(false);
       pushToast("Application created", "success");
       navigate(`/applications/${created.id}`, {

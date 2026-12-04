@@ -106,7 +106,8 @@ export default function RoutingScreen() {
       setTimeoutSec("60");
       setAddOpen(false);
       pushToast("Routing policy created", "success");
-      loadData();
+      invalidateApiCache("/api/admin/routing");
+      loadData(true);
     } catch (err: any) {
       pushToast(err.message || "Failed to create policy", "error");
     } finally {
@@ -128,6 +129,7 @@ export default function RoutingScreen() {
           body: JSON.stringify({ is_enabled: next }),
         }
       );
+      invalidateApiCache("/api/admin/routing");
       setPolicies((prev) =>
         prev.map((item) => (item.id === policy.id ? updated : item))
       );

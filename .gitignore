@@ -1,5 +1,6 @@
 .env
 .env.*
+!.env.example
 .env.1
 backup/
 plan/
@@ -9,6 +10,7 @@ test/
 __pycache__/
 *.pyc
 *.pyo
+*.egg-info/
 .pytest_cache/
 .ruff_cache/
 *.db

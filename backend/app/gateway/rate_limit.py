@@ -72,11 +72,11 @@ rate_limiter = InMemoryRateLimiter()
 
 
 def increment_daily_quota_cache(app_id: str, tokens: int) -> None:
-    """Increment cached daily request/token counters after a completed request."""
-    cached = daily_quota_cache.get(app_id)
-    if is_cache_hit(cached):
-        req_count, token_count = cached
-        daily_quota_cache.set(app_id, (req_count + 1, token_count + max(0, tokens)))
+    """Increment cached daily request/token counters without extending the cache TTL."""
+    delta = max(0, tokens)
+    daily_quota_cache.update_if_present(
+        app_id, lambda pair: (pair[0] + 1, pair[1] + delta)
+    )
 
 
 async def enforce_daily_quotas(app: Application, db: AsyncSession) -> None:

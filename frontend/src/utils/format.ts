@@ -12,7 +12,9 @@ export function formatAdapter(adapter: string): string {
 
 export function formatStrategy(strategy: string): string {
   if (strategy === "round_robin") return "Round Robin";
-  if (strategy === "least_used") return "Least Used";
+  if (strategy === "least_recently_used") return "Least Recently Used";
+  if (strategy === "lowest_usage") return "Lowest Usage";
+  if (strategy === "random") return "Random";
   if (strategy === "priority") return "Priority";
   return strategy.replace(/_/g, " ");
 }

@@ -73,8 +73,10 @@ function getSessionStorage(): Storage | null {
 }
 
 export function getBackendUrl(): string {
-  const stored = getLocalStorage()?.getItem(BACKEND_URL_STORAGE_KEY);
-  return stored?.trim().replace(/\/+$/, "") || DEFAULT_BACKEND_URL;
+  const stored = getLocalStorage()?.getItem(BACKEND_URL_STORAGE_KEY)?.trim();
+  if (!stored) return DEFAULT_BACKEND_URL;
+  const validated = validateServerUrl(stored);
+  return validated.url ?? DEFAULT_BACKEND_URL;
 }
 
 export function setBackendUrl(url: string | null): void {

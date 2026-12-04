@@ -1,9 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {
-  buildRollingTimeSeries,
-  getXAxisInterval,
-} from "../src/utils/timeseries.ts";
+import { buildRollingTimeSeries } from "../src/utils/timeseries.ts";
 
 test("buildRollingTimeSeries builds 24 chronological hourly buckets with date rollover", () => {
   const now = new Date("2026-12-03T02:45:00Z");
@@ -135,10 +132,4 @@ test("buildRollingTimeSeries builds 30 rolling daily buckets across month rollov
   for (let i = 1; i < series.length; i += 1) {
     assert.equal(series[i].timestampMs - series[i - 1].timestampMs, 86_400_000);
   }
-});
-
-test("getXAxisInterval returns evenly spaced tick intervals", () => {
-  assert.equal(getXAxisInterval("1"), 3);
-  assert.equal(getXAxisInterval("7"), 0);
-  assert.equal(getXAxisInterval("30"), 4);
 });

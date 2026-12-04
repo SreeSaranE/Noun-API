@@ -63,10 +63,12 @@ export default function ProviderDetailScreen() {
   }, [router]);
 
   const loadData = useCallback(async (force = false) => {
+    if (!id) return;
     try {
+      const keyQuery = new URLSearchParams({ provider_id: id }).toString();
       const [pList, kList] = await Promise.all([
         cachedApiRequest<ProviderItem[]>("/api/admin/providers", { force }),
-        cachedApiRequest<ProviderKeyItem[]>(`/api/admin/keys?provider_id=${id}`, { force }),
+        cachedApiRequest<ProviderKeyItem[]>(`/api/admin/keys?${keyQuery}`, { force }),
       ]);
       setProvider(pList.find((p) => p.id === id) || null);
       setKeys(kList);
@@ -99,6 +101,8 @@ export default function ProviderDetailScreen() {
           body: JSON.stringify({ is_enabled: next }),
         }
       );
+      invalidateApiCache("/api/admin/providers");
+      invalidateApiCache("/api/admin/analytics");
       setProvider(updated);
     } catch (err: any) {
       setProvider((prev) => (prev ? { ...prev, is_enabled: prevEnabled } : prev));
@@ -118,9 +122,10 @@ export default function ProviderDetailScreen() {
       pushToast(validationErr, "error");
       return;
     }
+    if (!id) return;
     setSavingKey(true);
     try {
-      await apiRequest(`/api/admin/providers/${id}/keys`, {
+      await apiRequest(`/api/admin/providers/${encodeURIComponent(id)}/keys`, {
         method: "POST",
         body: JSON.stringify({
           label: kLabel.trim(),
@@ -136,6 +141,7 @@ export default function ProviderDetailScreen() {
       setAddOpen(false);
       pushToast("Upstream key encrypted & saved", "success");
       invalidateApiCache("/api/admin/keys");
+      invalidateApiCache("/api/admin/analytics");
       loadData(true);
     } catch (err: unknown) {
       pushToast(getErrorMessage(err, "Failed to add key"), "error");
@@ -151,8 +157,10 @@ export default function ProviderDetailScreen() {
         `/api/admin/keys/${keyId}/test`,
         { method: "POST" }
       );
+      invalidateApiCache("/api/admin/keys");
+      invalidateApiCache("/api/admin/analytics");
       pushToast(res.message, res.valid ? "success" : "error");
-      loadData();
+      loadData(true);
     } catch (err: any) {
       pushToast(err.message || "Key test failed", "error");
     } finally {
@@ -164,8 +172,10 @@ export default function ProviderDetailScreen() {
     setBusyKeyId(keyId);
     try {
       await apiRequest(`/api/admin/keys/${keyId}/reset`, { method: "POST" });
+      invalidateApiCache("/api/admin/keys");
+      invalidateApiCache("/api/admin/analytics");
       pushToast("Key reset to active", "success");
-      loadData();
+      loadData(true);
     } catch (err: any) {
       pushToast(err.message || "Failed to reset key", "error");
     } finally {
@@ -177,6 +187,8 @@ export default function ProviderDetailScreen() {
     confirmAction("Delete Upstream Key", `Delete "${key.label}"?`, async () => {
       try {
         await apiRequest(`/api/admin/keys/${key.id}`, { method: "DELETE" });
+        invalidateApiCache("/api/admin/keys");
+        invalidateApiCache("/api/admin/analytics");
         pushToast("Key deleted", "info");
         setKeys((prev) => prev.filter((item) => item.id !== key.id));
       } catch (err: any) {
@@ -195,6 +207,11 @@ export default function ProviderDetailScreen() {
           await apiRequest(`/api/admin/providers/${provider.id}`, {
             method: "DELETE",
           });
+          invalidateApiCache("/api/admin/providers");
+          invalidateApiCache("/api/admin/keys");
+          invalidateApiCache("/api/admin/models");
+          invalidateApiCache("/api/admin/routing");
+          invalidateApiCache("/api/admin/analytics");
           pushToast("Provider deleted", "info");
           goBack();
         } catch (err: any) {
