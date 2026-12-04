@@ -78,3 +78,42 @@ test("cachedApiRequest caches GET results, deduplicates in-flight calls, and res
     globalThis.fetch = origFetch;
   }
 });
+
+test("invalidateApiCache prevents stale in-flight GET from repopulating cache", async () => {
+  clearApiCache();
+  let calls = 0;
+  let resolveFirst!: () => void;
+  const origFetch = globalThis.fetch;
+
+  globalThis.fetch = (async () => {
+    calls += 1;
+    const current = calls;
+    if (current === 1) {
+      await new Promise<void>((r) => {
+        resolveFirst = r;
+      });
+    }
+    return new Response(JSON.stringify({ version: current }), {
+      status: 200,
+      headers: { "Content-Type": "application/json" },
+    });
+  }) as typeof fetch;
+
+  try {
+    const firstPromise = cachedApiRequest<{ version: number }>("/api/admin/models");
+    // Invalidate while first GET is still in flight
+    invalidateApiCache("/api/admin/models");
+    // Complete the stale in-flight request
+    resolveFirst();
+    const first = await firstPromise;
+    assert.equal(first.version, 1);
+
+    // Next read MUST NOT receive stale cached version 1; it must refetch version 2
+    const second = await cachedApiRequest<{ version: number }>("/api/admin/models");
+    assert.equal(calls, 2);
+    assert.equal(second.version, 2);
+  } finally {
+    clearApiCache();
+    globalThis.fetch = origFetch;
+  }
+});

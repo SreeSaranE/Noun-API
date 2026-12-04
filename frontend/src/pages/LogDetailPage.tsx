@@ -50,9 +50,12 @@ export function LogDetailPage() {
     setDetail(null);
     setExpandPayload(false);
     try {
-      const res = await apiRequest<RequestLogDetail>(`/api/admin/logs/${id}`, {
-        signal: controller.signal,
-      });
+      const res = await apiRequest<RequestLogDetail>(
+        `/api/admin/logs/${encodeURIComponent(id)}`,
+        {
+          signal: controller.signal,
+        }
+      );
       if (reqId !== reqIdRef.current) return;
       setDetail(res);
       setPayloadTab(res.request_payload ? "request" : "response");

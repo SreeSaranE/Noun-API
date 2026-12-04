@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { formatCompact } from "../../utils/format";
 import type { ChartBucketPoint, TimeRangeWindow } from "../../utils/timeseries";
 
@@ -11,11 +11,14 @@ interface ActivityChartProps {
 export function ActivityChart({ series, metric, window }: ActivityChartProps) {
   const [activeIndex, setActiveIndex] = useState<number | null>(null);
 
+  useEffect(() => {
+    setActiveIndex(null);
+  }, [window, series.length]);
+
   const stats = useMemo(() => {
     let totalSuccess = 0;
     let totalErrors = 0;
     let totalTokens = 0;
-    let totalCost = 0;
     let peak = 0;
 
     for (const pt of series) {
@@ -35,7 +38,6 @@ export function ActivityChart({ series, metric, window }: ActivityChartProps) {
       totalErrors,
       totalRequests,
       totalTokens,
-      totalCost,
       peak: Math.max(peak, 1),
       rawPeak: peak,
       successRate,
@@ -59,7 +61,9 @@ export function ActivityChart({ series, metric, window }: ActivityChartProps) {
     return labels;
   }, [series, window]);
 
-  const hovered = activeIndex !== null ? series[activeIndex] ?? null : null;
+  const effectiveIndex =
+    activeIndex !== null && activeIndex < series.length ? activeIndex : null;
+  const hovered = effectiveIndex !== null ? series[effectiveIndex] ?? null : null;
   const unitSuffix = window === "1" ? "/hr" : "/day";
   const rateText =
     stats.successRate % 1 === 0
@@ -195,7 +199,7 @@ export function ActivityChart({ series, metric, window }: ActivityChartProps) {
 
       {/* Capsule Activity Timeline */}
       <div
-        role="img"
+        role="group"
         aria-label={
           metric === "requests"
             ? "Request and error activity over time"
@@ -212,8 +216,8 @@ export function ActivityChart({ series, metric, window }: ActivityChartProps) {
           {series.map((pt, idx) => {
             const total = metric === "requests" ? pt.requests : pt.tokens;
             const totalHeightPct = total > 0 ? Math.max((total / stats.peak) * 100, 5) : 0;
-            const isHovered = activeIndex === idx;
-            const isDimmed = activeIndex !== null && !isHovered;
+            const isHovered = effectiveIndex === idx;
+            const isDimmed = effectiveIndex !== null && !isHovered;
 
             const successRatio =
               metric === "requests" && total > 0 ? pt.success / total : 1;

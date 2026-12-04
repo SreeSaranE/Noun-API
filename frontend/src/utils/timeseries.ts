@@ -145,13 +145,3 @@ export function buildRollingTimeSeries(
 
   return result;
 }
-
-/**
- * Returns the X-axis tick interval so labels stay evenly spaced across
- * 24-hour (every 4h), 7-day (every day), and 30-day (every 5d) views.
- */
-export function getXAxisInterval(window: TimeRangeWindow): number {
-  if (window === "1") return 3;
-  if (window === "7") return 0;
-  return 4;
-}

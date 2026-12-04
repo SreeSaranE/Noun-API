@@ -21,7 +21,9 @@ test("formatAdapter and formatStrategy map known values and humanize unknowns", 
   assert.equal(formatAdapter("custom_adapter"), "custom adapter");
 
   assert.equal(formatStrategy("round_robin"), "Round Robin");
-  assert.equal(formatStrategy("least_used"), "Least Used");
+  assert.equal(formatStrategy("least_recently_used"), "Least Recently Used");
+  assert.equal(formatStrategy("lowest_usage"), "Lowest Usage");
+  assert.equal(formatStrategy("random"), "Random");
   assert.equal(formatStrategy("priority"), "Priority");
   assert.equal(formatStrategy("weighted_random"), "weighted random");
 });

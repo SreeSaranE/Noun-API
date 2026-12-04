@@ -70,6 +70,7 @@ export function ProvidersPage() {
         body: JSON.stringify({ name: pName.trim(), adapter_type: pAdapter }),
       });
       invalidateApiCache("/api/admin/providers");
+      invalidateApiCache("/api/admin/analytics");
       setCreateOpen(false);
       pushToast("Provider added", "success");
       await loadData(true);
