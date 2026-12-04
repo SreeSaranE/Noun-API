@@ -12,6 +12,7 @@
     },
     "android": {
       "package": "com.nounapi.mobile",
+      "allowBackup": false,
       "adaptiveIcon": {
         "backgroundColor": "#FFFFFF",
         "foregroundImage": "./assets/adaptive-icon.png"

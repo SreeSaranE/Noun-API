@@ -22,7 +22,9 @@ test("formatAdapter formats known and fallback adapters", () => {
 
 test("formatStrategy formats known and fallback strategies", () => {
   assert.equal(formatStrategy("round_robin"), "Round Robin");
-  assert.equal(formatStrategy("least_used"), "Least Used");
+  assert.equal(formatStrategy("least_recently_used"), "Least Recently Used");
+  assert.equal(formatStrategy("lowest_usage"), "Lowest Usage");
+  assert.equal(formatStrategy("random"), "Random");
   assert.equal(formatStrategy("priority"), "Priority");
   assert.equal(formatStrategy("custom_mode"), "custom mode");
 });

@@ -47,8 +47,11 @@ export default function LogDetailScreen() {
   }, [router]);
 
   const loadDetail = useCallback(async () => {
+    if (!id) return;
     try {
-      const res = await apiRequest<RequestLogDetail>(`/api/admin/logs/${id}`);
+      const res = await apiRequest<RequestLogDetail>(
+        `/api/admin/logs/${encodeURIComponent(id)}`
+      );
       setDetail(res);
       if (!res.request_payload && res.response_payload) {
         setPayloadTab("response");

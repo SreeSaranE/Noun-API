@@ -132,7 +132,7 @@ export default function AppDetailScreen() {
 
   const onRefresh = async () => {
     setRefreshing(true);
-    await loadApp();
+    await loadApp(true, true);
     setRefreshing(false);
   };
 
@@ -148,6 +148,8 @@ export default function AppDetailScreen() {
           body: JSON.stringify({ is_active: next }),
         }
       );
+      invalidateApiCache("/api/admin/applications");
+      invalidateApiCache("/api/admin/analytics");
       setApp(updated);
     } catch (err: any) {
       setApp((prev) => (prev ? { ...prev, is_active: prevActive } : prev));
@@ -186,6 +188,7 @@ export default function AppDetailScreen() {
           });
           pushToast("Key deleted", "info");
           invalidateApiCache("/api/admin/applications");
+          invalidateApiCache("/api/admin/analytics");
           loadApp(true);
         } catch (err: any) {
           pushToast(err.message || "Failed to delete key", "error");
@@ -239,6 +242,8 @@ export default function AppDetailScreen() {
       async () => {
         try {
           await apiRequest(`/api/admin/applications/${app.id}`, { method: "DELETE" });
+          invalidateApiCache("/api/admin/applications");
+          invalidateApiCache("/api/admin/analytics");
           pushToast("Application deleted", "info");
           goBack();
         } catch (err: any) {

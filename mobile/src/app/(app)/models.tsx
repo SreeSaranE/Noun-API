@@ -135,7 +135,9 @@ export default function ModelsScreen() {
       setPickerOpen(false);
       setAddOpen(false);
       pushToast("Model added", "success");
-      loadData();
+      invalidateApiCache("/api/admin/models");
+      invalidateApiCache("/api/admin/analytics");
+      loadData(true);
     } catch (err: any) {
       pushToast(err.message || "Failed to register model", "error");
     } finally {
@@ -152,6 +154,8 @@ export default function ModelsScreen() {
         method: "PATCH",
         body: JSON.stringify({ is_enabled: next }),
       });
+      invalidateApiCache("/api/admin/models");
+      invalidateApiCache("/api/admin/analytics");
       setModels((prev) =>
         prev.map((item) => (item.id === m.id ? updated : item))
       );
@@ -171,6 +175,7 @@ export default function ModelsScreen() {
         try {
           await apiRequest(`/api/admin/models/${m.id}`, { method: "DELETE" });
           invalidateApiCache("/api/admin/models");
+          invalidateApiCache("/api/admin/analytics");
           pushToast("Model deleted", "info");
           setModels((prev) => prev.filter((item) => item.id !== m.id));
         } catch (err: any) {
